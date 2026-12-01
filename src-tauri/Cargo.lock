@@ -4220,6 +4220,30 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "61c41af27dd6d1e27b1b16b489db798443478cef1f06a660c96db617ba5de3b1"
 
 [[package]]
+name = "taskbarglass"
+version = "1.0.1"
+dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "chrono-tz",
+ "ical",
+ "image",
+ "once_cell",
+ "parking_lot 0.13.0",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-notification",
+ "tauri-plugin-updater",
+ "tokio",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
 name = "tauri"
 version = "2.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5571,30 +5595,6 @@ name = "windows_x86_64_msvc"
 version = "0.52.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
-
-[[package]]
-name = "winglass"
-version = "1.0.1"
-dependencies = [
- "base64 0.23.1",
- "chrono",
- "chrono-tz",
- "ical",
- "image",
- "once_cell",
- "parking_lot 0.13.0",
- "reqwest",
- "rusqlite",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-notification",
- "tauri-plugin-updater",
- "tokio",
- "windows",
- "windows-core",
-]
 
 [[package]]
 name = "winnow"

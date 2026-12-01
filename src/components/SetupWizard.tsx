@@ -11,7 +11,7 @@ import { GLASS_TINTS, GLASS_TINT_ORDER } from "../engine/ThemeEngine";
 import { I18nProvider, LANGUAGES, useI18n, type TranslationKey } from "../i18n";
 import { patchSettings, useSettings } from "../lib/hooks";
 import { ipc } from "../lib/ipc";
-import type { Language, Settings, WindowAnimationStyle } from "../types/winglass";
+import type { Language, Settings, WindowAnimationStyle } from "../types/taskbarglass";
 
 const STEPS = 3;
 const LANGUAGE_ORDER: Language[] = ["en", "fr", "es", "pt", "de", "it", "ru", "tr", "ar", "ja", "ko", "zh"];
@@ -79,7 +79,7 @@ function Wizard({ s, onLanguage }: { s: Settings; onLanguage: (id: Language) => 
         <header data-tauri-drag-region className="flex items-center gap-2">
           <img src="/favicon.svg" alt="" width={24} height={24} className="rounded-[7px]" draggable={false} />
           <span data-tauri-drag-region className="flex-1 text-[14px] font-bold tracking-tight">
-            WinGlass
+            Taskbar Glass
           </span>
           <span className="text-[11.5px] font-semibold tabular-nums lb-muted">
             {step + 1} / {STEPS}

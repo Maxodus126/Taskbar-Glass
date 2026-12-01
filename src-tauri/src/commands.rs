@@ -194,7 +194,7 @@ fn save_pins(state: &AppState, pins: Vec<apps_enum::Pin>) -> Result<(), String> 
     Ok(())
 }
 
-/// Appends to the WinGlass pin list (dock order = list order); no-op if already pinned.
+/// Appends to the Taskbar Glass pin list (dock order = list order); no-op if already pinned.
 #[tauri::command]
 pub async fn pin_app(state: State<'_, AppState>, target: String, name: String, icon_key: String) -> Result<(), String> {
     let lookup = target.clone();
@@ -521,7 +521,7 @@ pub async fn get_app_window_previews(app_id: String) -> Result<Vec<crate::win32:
 }
 
 /// Preview click: that window to the front (restored when minimized). Not `close_window`, which
-/// closes winglass's own modal windows.
+/// closes taskbarglass's own modal windows.
 #[tauri::command]
 pub async fn focus_app_window(hwnd: i64) -> Result<(), String> {
     blocking(move || crate::win32::window_previews::focus(hwnd)).await
@@ -600,7 +600,7 @@ pub async fn fetch_mawaqit_timings(mosque_slug: String) -> Result<Value, String>
     prayer_times::mawaqit_today(&api_poller::CLIENT, &mosque_slug).await
 }
 
-/// Native Windows toast (prayer alerts). Respects winglass's own « Ne pas déranger ».
+/// Native Windows toast (prayer alerts). Respects taskbarglass's own « Ne pas déranger ».
 #[tauri::command]
 pub fn notify_native(app: AppHandle, state: State<'_, AppState>, title: String, body: String) -> Result<(), String> {
     use tauri_plugin_notification::NotificationExt;
@@ -633,7 +633,7 @@ pub async fn add_local_event(app: AppHandle, title: String, start: String, end: 
             "allDay": false,
             "location": null,
             "url": null,
-            "calendar": "WinGlass",
+            "calendar": "Taskbar Glass",
         }));
         // Past events are pruned so the list stays small.
         let cutoff = chrono::Utc::now() - chrono::Duration::days(30);

@@ -712,7 +712,7 @@ export function LiquidGlassCanvas(props: { radius: number; frost: FrostPreset; a
     try {
       renderer = new GlassRenderer(canvas);
     } catch (err) {
-      console.warn("[winglass] liquid glass disabled:", err);
+      console.warn("[taskbarglass] liquid glass disabled:", err);
       activeCb.current(false);
       return;
     }
@@ -805,7 +805,7 @@ export function LiquidGlassCanvas(props: { radius: number; frost: FrostPreset; a
         }
         fetched = seq;
       } catch (err) {
-        console.warn("[winglass] glass frame fetch failed", err);
+        console.warn("[taskbarglass] glass frame fetch failed", err);
       } finally {
         inflight = false;
         if (wanted !== fetched) void pull();

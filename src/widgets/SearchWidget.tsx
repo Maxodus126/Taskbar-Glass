@@ -1,4 +1,4 @@
-// Integrated launcher: replaces the Windows Search (Win+S) overlay, which never opens over winglass.
+// Integrated launcher: replaces the Windows Search (Win+S) overlay, which never opens over taskbarglass.
 // The backend indexes Start Menu / Desktop shortcuts and App Paths executables
 // (`search_installed_apps`, fuzzy + prefix: "riot" -> Client Riot, VALORANT, League of Legends);
 // results render in a frosted popover directly above (or below, top dock) the search card.
@@ -14,7 +14,7 @@ import { getHub } from "../engine/DataHub";
 import { Popover, WidgetCard } from "../components/ui";
 import { useI18n } from "../i18n";
 import { errorMessage, ipc, subscribe } from "../lib/ipc";
-import type { AppHit, PathHit, WidgetProps } from "../types/winglass";
+import type { AppHit, PathHit, WidgetProps } from "../types/taskbarglass";
 
 type Item =
   | { kind: "path"; hit: PathHit }

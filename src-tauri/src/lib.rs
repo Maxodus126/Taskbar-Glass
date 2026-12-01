@@ -21,7 +21,7 @@ use win32::window_manager;
 
 pub use win32::guardian::GUARDIAN_FLAG;
 
-const TRAY_ID: &str = "winglass-tray";
+const TRAY_ID: &str = "taskbarglass-tray";
 
 /// Entry point of the out-of-process taskbar guardian (see win32/guardian.rs).
 pub fn run_guardian(pid: u32) {
@@ -78,7 +78,7 @@ fn tray_menu(app: &AppHandle, lang: Lang) -> tauri::Result<Menu<tauri::Wry>> {
 
 fn build_tray(app: &AppHandle, lang: Lang) -> tauri::Result<()> {
     let menu = tray_menu(app, lang)?;
-    let mut builder = TrayIconBuilder::with_id(TRAY_ID).tooltip("WinGlass").menu(&menu);
+    let mut builder = TrayIconBuilder::with_id(TRAY_ID).tooltip("Taskbar Glass").menu(&menu);
     if let Some(icon) = app.default_window_icon() {
         builder = builder.icon(icon.clone());
     }
@@ -87,7 +87,7 @@ fn build_tray(app: &AppHandle, lang: Lang) -> tauri::Result<()> {
             // Menu events arrive on the main thread, where creating a window is safe.
             label @ ("settings" | "picker") => {
                 if let Err(err) = window_manager::open_modal(app, label, None) {
-                    eprintln!("[winglass] {err}");
+                    eprintln!("[taskbarglass] {err}");
                 }
             }
             "restore" => emergency_restore(app),
@@ -105,7 +105,7 @@ pub fn refresh_tray_language(app: &AppHandle, language: &str) {
         Ok(menu) => {
             let _ = tray.set_menu(Some(menu));
         }
-        Err(err) => eprintln!("[winglass] could not rebuild the tray menu: {err}"),
+        Err(err) => eprintln!("[taskbarglass] could not rebuild the tray menu: {err}"),
     }
 }
 
@@ -125,6 +125,11 @@ pub fn run() {
 
     // Invariant 4: refuse to start (and touch nothing) when another instance is running.
     let Some(instance_guard) = win32::acquire_single_instance() else {
+        // A previous instance may have died hard without restoring the taskbar; the earlier instance's
+        // own guardian may also be gone. Repair from the persisted original state before refusing to
+        // start (idempotent, no-op when nothing was persisted) so a hung instance can never strand the
+        // Windows taskbar hidden.
+        win32::taskbar::repair_from_persisted();
         return;
     };
 
@@ -132,21 +137,21 @@ pub fn run() {
     taskbar::init();
     win32::guardian::spawn();
 
-    // winglass's async work is a handful of HTTPS polls and short blocking commands: two workers
+    // taskbarglass's async work is a handful of HTTPS polls and short blocking commands: two workers
     // are plenty, and far cheaper than Tokio's default of one thread (and stack) per logical core.
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .max_blocking_threads(8)
-        .thread_name("winglass-async")
+        .thread_name("taskbarglass-async")
         .enable_all()
         .build()
         .expect("build the async runtime");
     tauri::async_runtime::set(runtime.handle().clone());
 
-    let db = Db::open().expect(r"open %APPDATA%\winglass\winglass.db");
+    let db = Db::open().expect(r"open %APPDATA%\taskbarglass\taskbarglass.db");
     let settings = Settings::load(&db);
     // Autostart follows the setting (on for a fresh install) and is re-pointed at this exe on every
-    // start, so a moved or renamed copy (winglass.exe -> WinGlass.exe) keeps launching with Windows.
+    // start, so a moved or renamed copy (taskbarglass.exe -> Taskbar Glass.exe) keeps launching with Windows.
     // Builds run from cargo's `target\` (dev, e2e) never register implicitly; the Settings toggle still does.
     let build_output = std::env::current_exe().map(|p| p.components().any(|c| c.as_os_str().eq_ignore_ascii_case("target") || c.as_os_str().eq_ignore_ascii_case("debug"))).unwrap_or(true);
     if settings.launch_at_login && !build_output {
@@ -352,7 +357,7 @@ pub fn run() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("build winglass");
+        .expect("build taskbarglass");
 
     app.run(|_app, event| {
         if let RunEvent::ExitRequested { .. } | RunEvent::Exit = event {

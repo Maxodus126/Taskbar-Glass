@@ -277,7 +277,7 @@ fn internal_set(percent: u32) -> Result<Display, String> {
 // API
 // ---------------------------------------------------------------------------------------------
 
-/// Every display whose brightness winglass can change: the internal panel first, then DDC/CI monitors.
+/// Every display whose brightness taskbarglass can change: the internal panel first, then DDC/CI monitors.
 pub fn list() -> Vec<Display> {
     let _bus = BUS.lock();
     let _com = Com::init();
@@ -316,7 +316,10 @@ mod tests {
 
     /// Real displays on this machine. Writes each display's *current* value back (no visible
     /// change), proving the read/write path without altering the user's brightness.
+    /// Requires a display whose WMI write path works (some internal/remote panels return
+    /// WBEM_E_FAILED): `cargo test --lib brightness -- --ignored`.
     #[test]
+    #[ignore]
     fn real_displays_round_trip_their_current_brightness() {
         let displays = list();
         for d in &displays {

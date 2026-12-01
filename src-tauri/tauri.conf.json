@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "WinGlass",
+  "productName": "Taskbar Glass",
   "version": "1.0.1",
-  "identifier": "com.winglass.app",
+  "identifier": "com.taskbarglass.app",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -14,7 +14,7 @@
     "windows": [
       {
         "label": "dock",
-        "title": "WinGlass",
+        "title": "Taskbar Glass",
         "url": "index.html?window=dock",
         "width": 1200,
         "height": 540,
@@ -32,7 +32,7 @@
       },
       {
         "label": "toast",
-        "title": "WinGlass notifications",
+        "title": "Taskbar Glass notifications",
         "url": "index.html?window=toast",
         "width": 440,
         "height": 380,
@@ -56,7 +56,7 @@
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEE2RjUyMjkzQTVGQ0JCQjEKUldTeHUveWxreUwxcG9sVElUNmU3dUwvL2x0UjU2bS94Z2xKNlQxOXpYL051Y1pjZUw1blZpNXcK",
-      "endpoints": ["https://github.com/Ayoub-Yone/WinGlass/releases/latest/download/latest.json"],
+      "endpoints": ["https://github.com/Maxodus126/Taskbar-Glass/releases/latest/download/latest.json"],
       "windows": { "installMode": "passive" }
     }
   },
@@ -64,8 +64,8 @@
     "active": true,
     "targets": ["nsis", "msi"],
     "createUpdaterArtifacts": true,
-    "copyright": "Copyright (c) 2026 Ayoub-Yone. MIT License.",
-    "homepage": "https://github.com/Ayoub-Yone/WinGlass",
+    "copyright": "Copyright (c) 2026 Taskbar Glass. MIT License.",
+    "homepage": "https://github.com/Maxodus126/Taskbar-Glass",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

@@ -1,6 +1,6 @@
 // The Windows button at the far left of the dock, right against the app icons, and its system
 // menu: connectivity tiles (Wi-Fi, Ethernet, Bluetooth), Mode Clear / Ambiance Musique / Do not
-// disturb switches, winglass and Windows settings, and power (lock, sleep, restart and shut down,
+// disturb switches, taskbarglass and Windows settings, and power (lock, sleep, restart and shut down,
 // the last two behind an in-menu confirmation). Closes on an outside click or Escape.
 
 import {
@@ -69,7 +69,7 @@ const TILES = [
   [10.7, 10.7],
 ].map(([x, y]) => squircle(x, y, TILE));
 
-/** WinGlass "Spatial Glass Tiles" mark (same design as the app icon, public/favicon.svg): four
+/** Taskbar Glass "Spatial Glass Tiles" mark (same design as the app icon, public/favicon.svg): four
  *  translucent frosted panes with a luminance gradient, a specular rim and a faint cyan edge glint.
  *  Follows the text color, so it turns graphite on the light theme. */
 export function WindowsGlyph({ size }: { size: number }) {
@@ -405,9 +405,9 @@ function SystemMenuBody({ onClose }: { onClose: () => void }) {
 
       <SectionLabel>{t("sysmenu.settings")}</SectionLabel>
       <LinkRow
-        testId="sysmenu-winglass-settings"
+        testId="sysmenu-taskbarglass-settings"
         icon={SlidersHorizontal}
-        label={t("sysmenu.winglassSettings")}
+        label={t("sysmenu.taskbarglassSettings")}
         onClick={() => {
           onClose();
           openSettings("general");

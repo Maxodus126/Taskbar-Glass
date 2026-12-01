@@ -1,12 +1,12 @@
 // « Afficher les icônes cachées »: one rounded glass tile with a chevron (^ docked at the bottom, v at
 // the top), directly left of the clock tile. No tray icon lives in the bar itself; the chevron opens
-// a dark frosted card floating 10px above it with every notification-area app — winglass included —
+// a dark frosted card floating 10px above it with every notification-area app — taskbarglass included —
 // in a 5-column grid of crisp icons (name tooltip on hover).
 //
-// Left click opens / restores the app. Right click opens winglass's own glass menu (app icon + name,
+// Left click opens / restores the app. Right click opens taskbarglass's own glass menu (app icon + name,
 // Ouvrir · Paramètres · Quitter). Everything acts on the application itself (win32/tray_icons.rs):
-// the Windows taskbar, its tray and its overflow flyout are never shown or clicked. winglass's own
-// entry opens winglass's Settings modal or runs the restore-taskbar-and-quit path.
+// the Windows taskbar, its tray and its overflow flyout are never shown or clicked. taskbarglass's own
+// entry opens taskbarglass's Settings modal or runs the restore-taskbar-and-quit path.
 
 import { AppWindow, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ExternalLink, Power, Settings, type LucideIcon } from "lucide-react";
 import { createPortal } from "react-dom";
@@ -18,10 +18,10 @@ import { useI18n } from "../i18n";
 import { useCapture } from "../lib/hitRegions";
 import { errorMessage, ipc } from "../lib/ipc";
 import { usePreview } from "../lib/hooks";
-import type { TrayAction, TrayIcon, WidgetProps } from "../types/winglass";
+import type { TrayAction, TrayIcon, WidgetProps } from "../types/taskbarglass";
 
 const SAMPLE: TrayIcon[] = [
-  { id: "s0", name: "WinGlass", exe: "", iconPng: null, isHiddenOverflow: true, isSelf: true },
+  { id: "s0", name: "Taskbar Glass", exe: "", iconPng: null, isHiddenOverflow: true, isSelf: true },
   { id: "s1", name: "Riot Client", exe: "", iconPng: null, isHiddenOverflow: true, isSelf: false },
   { id: "s2", name: "Discord", exe: "", iconPng: null, isHiddenOverflow: true, isSelf: false },
   { id: "s3", name: "AMD Software", exe: "", iconPng: null, isHiddenOverflow: true, isSelf: false },
@@ -98,13 +98,11 @@ function TrayMenu(props: { menu: MenuState; onAction: (icon: TrayIcon, action: T
       document.addEventListener("contextmenu", onDown as unknown as EventListener, true);
     }, 0);
     document.addEventListener("keydown", onKey);
-    window.addEventListener("blur", onClose);
     return () => {
       window.clearTimeout(t0);
       document.removeEventListener("pointerdown", onDown, true);
       document.removeEventListener("contextmenu", onDown as unknown as EventListener, true);
       document.removeEventListener("keydown", onKey);
-      window.removeEventListener("blur", onClose);
     };
   }, [onClose]);
 
@@ -280,7 +278,7 @@ export function HiddenTrayButton({ preview: previewProp }: WidgetProps) {
                     run(icon, "open");
                   }}
                   onContextMenu={(e) => {
-                    // winglass's own menu for the app — never the Windows tray.
+                    // taskbarglass's own menu for the app — never the Windows tray.
                     e.preventDefault();
                     e.stopPropagation();
                     // The card stays open under the menu: quitting several apps in a row.

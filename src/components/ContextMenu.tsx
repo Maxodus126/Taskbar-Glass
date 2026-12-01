@@ -123,20 +123,19 @@ export function ContextMenu(props: { x: number; y: number; items: MenuItem[]; on
       onClose();
     };
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    const onBlur = () => onClose();
+    // No window-blur fallback — see Popover in ui.tsx. This is a non-activatable overlay window,
+    // so focus shifts inside the menu fire `blur` on the host frame and would close it mid-interaction.
     // Defer so the opening right-click doesn't immediately close the menu.
     const t = window.setTimeout(() => {
       document.addEventListener("pointerdown", onDown, true);
       document.addEventListener("contextmenu", onDown as unknown as EventListener, true);
     }, 0);
     document.addEventListener("keydown", onKey);
-    window.addEventListener("blur", onBlur);
     return () => {
       window.clearTimeout(t);
       document.removeEventListener("pointerdown", onDown, true);
       document.removeEventListener("contextmenu", onDown as unknown as EventListener, true);
       document.removeEventListener("keydown", onKey);
-      window.removeEventListener("blur", onBlur);
     };
   }, [onClose]);
 

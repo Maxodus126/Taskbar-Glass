@@ -1,5 +1,5 @@
 //! « Cadre image » files: GIF / PNG / JPEG / WebP the user picked, copied into
-//! `%APPDATA%\winglass\widget_media\` and served read-only as `wgmedia://localhost/<name>`
+//! `%APPDATA%\taskbarglass\widget_media\` and served read-only as `wgmedia://localhost/<name>`
 //! (SQLite only keeps the file name, never the bytes).
 
 use std::path::PathBuf;
@@ -93,10 +93,10 @@ mod tests {
     fn only_our_own_file_names_are_served() {
         assert!(valid_name("frame-1764512345678901.gif"));
         assert!(valid_name("frame-1.webp"));
-        for bad in ["../winglass.db", "frame-1.exe", "frame-.gif", "frame-1/../x.gif", "x.gif", "frame-12a.png", r"..\frame-1.gif"] {
+        for bad in ["../taskbarglass.db", "frame-1.exe", "frame-.gif", "frame-1/../x.gif", "x.gif", "frame-12a.png", r"..\frame-1.gif"] {
             assert!(!valid_name(bad), "{bad}");
         }
-        assert_eq!(response("/../winglass.db").status(), StatusCode::NOT_FOUND);
+        assert_eq!(response("/../taskbarglass.db").status(), StatusCode::NOT_FOUND);
     }
 
     #[test]

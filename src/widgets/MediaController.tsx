@@ -16,12 +16,12 @@ import { clamp, formatClock } from "../lib/format";
 import { broadcast, errorMessage, ipc, subscribe } from "../lib/ipc";
 import { useAmbientColors } from "../lib/useAmbient";
 import { useMedia, useNow, usePreview } from "../lib/hooks";
-import type { AppAudio, MediaState, WidgetProps } from "../types/winglass";
+import type { AppAudio, MediaState, WidgetProps } from "../types/taskbarglass";
 import { wheelStep } from "./VolumeWidget";
 
 // Detached state + floating window position, shared by the dock and the mini-player window (same origin).
-const DETACHED_KEY = "winglass.miniPlayer";
-const POSITION_KEY = "winglass.miniPlayer.position";
+const DETACHED_KEY = "taskbarglass.miniPlayer";
+const POSITION_KEY = "taskbarglass.miniPlayer.position";
 
 /** Where the floating player opens next (screen physical px), e.g. under the cursor that tore it off the bar. */
 export function setMiniPlayerSpot(x: number, y: number): void {

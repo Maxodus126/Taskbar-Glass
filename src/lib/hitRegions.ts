@@ -30,7 +30,10 @@ function flush(): void {
   // Only fields you type in hold the dock: a file / checkbox / colour input keeps focus after use (the image
   // frame's file picker did) and would keep an auto-hiding dock shown forever.
   const textInput = active instanceof HTMLInputElement && !["file", "checkbox", "radio", "button", "submit", "range", "color"].includes(active.type);
-  const typing = document.hasFocus() && (textInput || active instanceof HTMLTextAreaElement);
+  // `document.hasFocus()` is always false here: the dock/toast overlay windows are never activated
+  // ("focus": false, WS_EX_NOACTIVATE), so the focus is held by the underlying desktop app. Gate on
+  // the active element instead so a focused input inside the dock genuinely holds the auto-hide.
+  const typing = textInput || active instanceof HTMLTextAreaElement;
   const hold = capture || typing || [...holdElements].some((el) => el.isConnected);
   const cssWidth = window.innerWidth;
   const key = JSON.stringify([rects, capture, hold, cssWidth]);

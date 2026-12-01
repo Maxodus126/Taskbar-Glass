@@ -30,7 +30,7 @@ import { useI18n, type Translate, type TranslationKey } from "../i18n";
 import { formatBytesPerSecond, formatGb, formatPercent } from "../lib/format";
 import { broadcast, errorMessage, ipc } from "../lib/ipc";
 import { patchSettings, usePolled, usePreview, useSettings, useTelemetry } from "../lib/hooks";
-import type { SystemDetails, TelemetrySample, TopProcesses, WidgetProps } from "../types/winglass";
+import type { SystemDetails, TelemetrySample, TopProcesses, WidgetProps } from "../types/taskbarglass";
 
 // ---------------------------------------------------------------- quick toggles
 

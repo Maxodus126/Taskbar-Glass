@@ -9,7 +9,7 @@ import {
   CalendarDays,
   Check,
   CheckCircle2,
-  Coffee,
+  GitFork,
   KeyRound,
   LayoutGrid,
   LogIn,
@@ -46,7 +46,7 @@ import { broadcast, errorMessage, ipc, subscribe } from "../lib/ipc";
 import { useAmbientColors } from "../lib/useAmbient";
 import { CitySearch } from "../widgets/WeatherWidget";
 import { PRAYER_METHODS, PrayerAlertControls, PrayerPlacePicker } from "../widgets/PrayerTimesWidget";
-import type { AccountStatus, AutomationSettings, Language, ProviderId, Settings, TaskbarMode } from "../types/winglass";
+import type { AccountStatus, AutomationSettings, Language, ProviderId, Settings, TaskbarMode } from "../types/taskbarglass";
 
 type Tab = "general" | "appearance" | "widgets" | "calendar" | "accounts" | "integrations" | "automations" | "advanced";
 
@@ -162,7 +162,7 @@ function Bento({ children }: { children: ReactNode }) {
   return <div className="grid grid-cols-2 gap-3">{children}</div>;
 }
 
-const SUPPORT_URL = "https://ko-fi.com/ayoubyone";
+const SUPPORT_URL = "https://github.com/Maxodus126/Taskbar-Glass";
 
 function Row(props: { label: string; hint?: string; children: ReactNode }) {
   return (
@@ -391,7 +391,7 @@ function GeneralTab({ s }: { s: Settings }) {
       <Section title={t("settings.support")}>
         <Row label={t("settings.supportLabel")} hint={t("settings.supportHint")}>
           <button className="lgs-violet lb-focus flex items-center gap-1 rounded-full border-none px-3 py-1 text-[12px] font-semibold" onClick={() => void ipc.openTarget(SUPPORT_URL)}>
-            <Coffee size={12} /> Ko-fi
+            <GitFork size={12} /> GitHub
           </button>
         </Row>
       </Section>
@@ -490,7 +490,7 @@ function AppearanceTab({ s }: { s: Settings }) {
       </Section>
       <Section span={1} title={t("settings.dockRadius")} description={t("settings.dockRadiusHint")}>
         <div className="flex justify-center pt-1">
-          <RadialDial label={t("settings.radius")} value={s.dockRadius ?? 22} min={8} max={34} step={1} format={(v) => `${Math.round(v)}px`} onChange={(dockRadius) => update((x) => ({ ...x, dockRadius }))} />
+          <RadialDial label={t("settings.radius")} value={s.dockRadius ?? 28} min={8} max={34} step={1} format={(v) => `${Math.round(v)}px`} onChange={(dockRadius) => update((x) => ({ ...x, dockRadius }))} />
         </div>
       </Section>
       <Section span={1} title={t("settings.refraction")} description={glassTheme ? t("settings.refractionHint") : t("settings.frostHint")}>
@@ -1114,7 +1114,7 @@ function AdvancedTab({ s }: { s: Settings }) {
           <CommitInput type="number" width={70} value={s.providers.pollMinutes} onCommit={(v) => update((x) => ({ ...x, providers: { ...x.providers, pollMinutes: Math.max(1, Math.min(120, Math.round(Number(v) || 5))) } }))} />
         </Row>
         <Row label={t("settings.storage")} hint={t("settings.storageHint")}>
-          <span className="text-[11.5px] lb-muted">%APPDATA%\winglass\winglass.db</span>
+          <span className="text-[11.5px] lb-muted">%APPDATA%\taskbarglass\taskbarglass.db</span>
         </Row>
         <Row label={t("settings.glassCapture")} hint={t("settings.glassCaptureHint")}>
           <span className="max-w-[260px] truncate text-[11.5px] lb-muted" title={glass}>{glass || "—"}</span>
@@ -1138,13 +1138,13 @@ function AdvancedTab({ s }: { s: Settings }) {
 
 /** Case- and accent-insensitive ("apparence" finds "Apparence", "meteo" finds "Météo"). */
 const APPEARANCE_DEFAULTS: Partial<Settings> = {
-  theme: "liquid-glass",
+  theme: "white-glass",
   size: "medium",
-  accent: "#0A84FF",
+  accent: "#F43F5E",
   glassFrostLevel: DEFAULT_FROST_LEVEL,
   clearMode: false,
   musicAmbiance: false,
-  dockRadius: 22,
+  dockRadius: 28,
   glassRefraction: 1,
 };
 
@@ -1289,7 +1289,7 @@ export function SettingsModal() {
         >
           <div data-tauri-drag-region className="flex items-center gap-2 px-1 pt-0.5">
             <img src="/favicon.svg" alt="" width={26} height={26} className="rounded-[7px]" draggable={false} />
-            <span data-tauri-drag-region className="text-[15px] font-bold tracking-tight">WinGlass</span>
+            <span data-tauri-drag-region className="text-[15px] font-bold tracking-tight">Taskbar Glass</span>
             {version && (
               <span className="rounded-full px-1.5 py-[1px] text-[10px] font-semibold tabular-nums lb-muted" style={{ background: "var(--g-hair)" }}>
                 v{version}

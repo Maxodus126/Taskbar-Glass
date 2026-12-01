@@ -522,7 +522,7 @@ fn cursor_pos() -> Option<(i32, i32)> {
 
 pub fn start(app: AppHandle) {
     std::thread::Builder::new()
-        .name("winglass-dxgi".into())
+        .name("taskbarglass-dxgi".into())
         .spawn(move || {
             let mut capture: Option<Capture> = None;
             let frame_budget = Duration::from_millis(1000 / MAX_FPS);

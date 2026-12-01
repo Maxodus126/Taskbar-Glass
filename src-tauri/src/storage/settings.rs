@@ -225,7 +225,7 @@ impl Default for WorldClock {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            theme: "liquid-glass".into(),
+            theme: "white-glass".into(),
             size: "medium".into(),
             position: "bottom".into(),
             monitor: None,
@@ -240,12 +240,12 @@ impl Default for Settings {
             do_not_disturb: false,
             // « Lancer au démarrage de Windows » is on for a fresh install.
             launch_at_login: true,
-            accent: "#0A84FF".into(),
+            accent: "#F43F5E".into(),
             language: "fr".into(),
             glass_frost_level: DEFAULT_FROST_LEVEL,
             clear_mode: false,
             music_ambiance: false,
-            dock_radius: 22.0,
+            dock_radius: 28.0,
             glass_refraction: 1.0,
             schema: SCHEMA,
             pomodoro_focus_minutes: 25,
@@ -329,7 +329,7 @@ impl Settings {
 
     /// The liquid-glass backdrop is captured only while the bar itself is drawn: Mode Clear removes it.
     pub fn uses_glass_capture(&self) -> bool {
-        matches!(self.theme.as_str(), "liquid-glass" | "matte-glass") && !self.clear_mode
+        matches!(self.theme.as_str(), "liquid-glass" | "matte-glass" | "white-glass") && !self.clear_mode
     }
 
     /// Dock bar height in logical pixels for the size preset.
@@ -347,10 +347,10 @@ mod tests {
     use super::{DEFAULT_FROST_LEVEL, Settings};
 
     #[test]
-    fn first_launch_is_french_matte_live_glass_with_hidden_taskbar() {
+    fn first_launch_is_french_white_live_glass_with_hidden_taskbar() {
         let s = Settings::default();
         assert_eq!(s.language, "fr");
-        assert_eq!(s.theme, "liquid-glass");
+        assert_eq!(s.theme, "white-glass");
         assert_eq!(s.glass_frost_level, DEFAULT_FROST_LEVEL);
         assert!(s.launch_at_login);
         assert_eq!(s.taskbar_mode, "completely_hidden");

@@ -7,7 +7,7 @@ import { useI18n } from "../i18n";
 import { clamp, formatCountdown, formatDuration, formatHour, formatTime } from "../lib/format";
 import { useNow, usePolled, usePreview, useProvider } from "../lib/hooks";
 import { ipc } from "../lib/ipc";
-import type { CalendarData, CalendarEvent, SunTimes, WidgetProps } from "../types/winglass";
+import type { CalendarData, CalendarEvent, SunTimes, WidgetProps } from "../types/taskbarglass";
 
 const HOUR = 3_600_000;
 

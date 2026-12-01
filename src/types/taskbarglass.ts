@@ -1,11 +1,11 @@
-// Shared TypeScript contracts between the Rust backend and every winglass window.
+// Shared TypeScript contracts between the Rust backend and every taskbarglass window.
 
 import type { ComponentType } from "react";
 import type { LucideIcon } from "lucide-react";
 
 // ---------------------------------------------------------------- themes & sizes
 
-export type ThemeId = "liquid-glass" | "matte-glass" | "midnight" | "white" | "black";
+export type ThemeId = "liquid-glass" | "matte-glass" | "midnight" | "white" | "black" | "white-glass";
 export type SizePreset = "compact" | "medium" | "large";
 export type DockPosition = "bottom" | "top" | "left" | "right";
 export type TaskbarMode = "native" | "auto_hide" | "completely_hidden";
@@ -432,7 +432,7 @@ export interface TrayIcon {
   /** PNG data URL. */
   iconPng: string | null;
   isHiddenOverflow: boolean;
-  /** winglass's own entry: the dock handles Open / Settings / Quit itself. */
+  /** taskbarglass's own entry: the dock handles Open / Settings / Quit itself. */
   isSelf: boolean;
 }
 

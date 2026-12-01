@@ -469,7 +469,7 @@ pub fn set_dock_hidden(hidden: bool) {
 
 pub fn start(app: AppHandle) {
     std::thread::Builder::new()
-        .name("winglass-telemetry".into())
+        .name("taskbarglass-telemetry".into())
         .spawn(move || {
             let _ = THREAD.set(std::thread::current());
             unsafe {

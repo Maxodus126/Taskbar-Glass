@@ -230,9 +230,9 @@ pub fn modal_spec(label: &str, lang: Lang) -> Option<(f64, f64, &'static str)> {
         "picker" => Some((920.0, 640.0, tr(lang, Text::PickerTitle))),
         "settings" => Some((1000.0, 680.0, tr(lang, Text::SettingsTitle))),
         // The Setup Wizard's copy is English by design (it previews the language picked on slide 1).
-        "setup" => Some((760.0, 640.0, "WinGlass Setup")),
+        "setup" => Some((760.0, 640.0, "Taskbar Glass Setup")),
         // Music tile detached from the dock (« Détacher »): dragged anywhere, position kept by the page.
-        "mini-player" => Some((330.0, 60.0, "WinGlass Music")),
+        "mini-player" => Some((330.0, 60.0, "Taskbar Glass Music")),
         _ => None,
     }
 }
@@ -492,7 +492,7 @@ pub fn start_hit_testing() {
         return;
     }
     std::thread::Builder::new()
-        .name("winglass-hittest".into())
+        .name("taskbarglass-hittest".into())
         .spawn(|| loop {
             hit_test_tick();
             std::thread::sleep(Duration::from_millis(33));
@@ -647,18 +647,36 @@ pub fn should_hide_for(fg: Option<&ForegroundInfo>, dock_monitor: RECT, d3d_full
     if fg.own_process || SHELL_CLASSES.contains(&fg.class.as_str()) || fg.monitor != dock_monitor {
         return false;
     }
-    let covers = fg.rect.left <= fg.monitor.left
-        && fg.rect.top <= fg.monitor.top
-        && fg.rect.right >= fg.monitor.right
-        && fg.rect.bottom >= fg.monitor.bottom;
+    // A `covers` check with a small tolerance so fractional-DPI rounding / Aero snap don't make a real
+    // fullscreen window fail to cover the monitor boundary (and thus fail to hide the dock).
+    const FS_TOLERANCE: i32 = 2;
+    let covers = fg.rect.left <= fg.monitor.left + FS_TOLERANCE
+        && fg.rect.top <= fg.monitor.top + FS_TOLERANCE
+        && fg.rect.right >= fg.monitor.right - FS_TOLERANCE
+        && fg.rect.bottom >= fg.monitor.bottom - FS_TOLERANCE;
     // With a hidden taskbar a *maximized* window also covers the whole monitor, even while a
-    // game elsewhere keeps SHQueryUserNotificationState at D3D-fullscreen. Real fullscreen
-    // (games, video players, F11 browsers) is never zoomed.
-    if !covers || fg.zoomed {
+    // game elsewhere keeps SHQueryUserNotificationState at D3D-fullscreen. A maximized, captioned
+    // window (a regular app) must never hide the dock. But borderless-windowed fullscreen games
+    // (the most common mode) are maximized and captionless and must be treated as fullscreen, so the
+    // zoomed guard only applies to windows that keep a caption.
+    if !covers || (fg.zoomed && fg.has_caption) {
         return false;
     }
     // Exclusive fullscreen may keep a caption style; then D3D state must vouch for it.
-    !fg.has_caption || d3d_fullscreen
+    // A browser in HTML5-video / F11 fullscreen (Chrome_WidgetWin_*, MozillaWindowClass) covers the
+    // whole monitor while keeping a caption style, and SHQueryUserNotificationState does not report
+    // D3D-exclusive — so a browser covering the monitor counts as fullscreen. We allow a ±2px
+    // tolerance so fractional-DPI rounding / Aero snap don't make real fullscreen fall through, while
+    // a regular Electron/Chromium app (Discord, Slack, VS Code, Spotify — same class name) dragged or
+    // resized to fill the screen virtually never lands within 2px of the monitor boundary, so it must
+    // NOT hide the dock.
+    const BROWSER_FULLSCREEN: &[&str] = &["Chrome_WidgetWin_0", "Chrome_WidgetWin_1", "MozillaWindowClass"];
+    let browser_fullscreen = (fg.rect.left - fg.monitor.left).abs() <= FS_TOLERANCE
+        && (fg.rect.top - fg.monitor.top).abs() <= FS_TOLERANCE
+        && (fg.rect.right - fg.monitor.right).abs() <= FS_TOLERANCE
+        && (fg.rect.bottom - fg.monitor.bottom).abs() <= FS_TOLERANCE
+        && BROWSER_FULLSCREEN.contains(&fg.class.as_str());
+    !fg.has_caption || d3d_fullscreen || browser_fullscreen
 }
 
 /// Inspect a window for `should_hide_for`. `None` when it is gone or has no monitor.
@@ -927,7 +945,7 @@ fn show_overlays(dock: &WebviewWindow, toast: Option<&WebviewWindow>) {
 /// enforcement and display-change relayout.
 pub fn start_fullscreen_watch(app: AppHandle) {
     std::thread::Builder::new()
-        .name("winglass-fullscreen".into())
+        .name("taskbarglass-fullscreen".into())
         .spawn(move || {
             let mut hidden = false;
             let mut last_monitor: Option<(i32, i32, u32, u32, u64)> = None;
@@ -942,17 +960,22 @@ pub fn start_fullscreen_watch(app: AppHandle) {
                 let foreground_changed = wait_foreground_change(if auto_on { AUTO_HIDE_POLL } else { FULLSCREEN_POLL });
 
                 let Some(dock) = app.get_webview_window("dock") else { continue };
-                if cached_hwnd == 0 {
-                    match dock.hwnd() {
-                        Ok(raw) => cached_hwnd = raw.0 as isize,
-                        Err(_) => continue,
+                // Refresh the HWND every pass: a webview reload / relayout can recreate the window, and
+                // a stale HWND would make fullscreen detection and auto-hide act on a dead window.
+                match dock.hwnd() {
+                    Ok(raw) => {
+                        cached_hwnd = raw.0 as isize;
                     }
+                    Err(_) => continue,
                 }
                 let dock_hwnd = HWND(cached_hwnd as *mut core::ffi::c_void);
 
                 if last_housekeeping.elapsed() >= HOUSEKEEPING_EVERY {
                     last_housekeeping = Instant::now();
                     taskbar::enforce_hidden();
+                    // Respawn the taskbar guardian if a hard kill or crash took it out while we are
+                    // still alive — it is the only path that can restore the taskbar on a hard kill.
+                    super::guardian::ensure_alive();
                     graphics::dxgi_capture::verify_affinity();
                     // Display configuration changes (resolution / DPI / monitor unplugged).
                     if let Ok(Some(monitor)) = dock.current_monitor() {
@@ -1013,9 +1036,10 @@ pub fn start_fullscreen_watch(app: AppHandle) {
                             }
                             None => {}
                         }
-                        if foreground_changed {
+                        if foreground_changed && !fullscreen {
                             // The app that just lost the foreground may have been topmost: keep the
-                            // overlays above whatever took over (raw Win32, never activates).
+                            // overlays above whatever took over (raw Win32, never activates) — but never
+                            // raise the dock above a fullscreen app that is (about to be) detected.
                             show_overlays(&dock, toast.as_ref());
                         }
                     }
@@ -1213,10 +1237,39 @@ mod tests {
         let game = fg("UnrealWindow", MON);
         assert!(should_hide_for(Some(&game), MON, false));
         assert!(should_hide_for(Some(&game), MON, true));
-        // Exclusive fullscreen that kept a caption style still counts when D3D says so.
-        let captioned = ForegroundInfo { has_caption: true, ..fg("RiotWindowClass", MON) };
+        // A captioned window exactly covering the whole monitor still hides the dock: browser HTML5-video
+        // fullscreen keeps WS_CAPTION and does not report D3D-exclusive (SHQueryUserNotificationState),
+        // but it is a real fullscreen experience.
+        let captioned = ForegroundInfo { has_caption: true, ..fg("Chrome_WidgetWin_1", MON) };
         assert!(should_hide_for(Some(&captioned), MON, true));
-        assert!(!should_hide_for(Some(&captioned), MON, false));
+        assert!(should_hide_for(Some(&captioned), MON, false));
+        // A Chromium/Electron app (same class as Chrome) that merely *covers* the monitor but is not
+        // pixel-perfect — e.g. dragged edge-to-edge, or a kiosk window 3px short — must NOT hide the dock.
+        let electron_off_by_3 = ForegroundInfo {
+            has_caption: true,
+            rect: RECT { left: 0, top: 0, right: 1917, bottom: 1080 },
+            ..fg("Chrome_WidgetWin_1", MON)
+        };
+        assert!(!should_hide_for(Some(&electron_off_by_3), MON, false));
+        let electron_overshoot = ForegroundInfo {
+            has_caption: true,
+            rect: RECT { left: -3, top: 0, right: 1923, bottom: 1080 },
+            ..fg("Chrome_WidgetWin_1", MON)
+        };
+        assert!(!should_hide_for(Some(&electron_overshoot), MON, false));
+        // A browser fullscreen 1px off the monitor boundary (fractional-DPI rounding) is real fullscreen.
+        let browser_off_by_1 = ForegroundInfo {
+            has_caption: true,
+            rect: RECT { left: 1, top: 0, right: 1919, bottom: 1079 },
+            ..fg("Chrome_WidgetWin_1", MON)
+        };
+        assert!(should_hide_for(Some(&browser_off_by_1), MON, false));
+        // A borderless (captionless) maximized game is fullscreen even when zoomed.
+        let borderless_maximized = ForegroundInfo { zoomed: true, has_caption: false, ..fg("UnrealWindow", MON) };
+        assert!(should_hide_for(Some(&borderless_maximized), MON, false));
+        // A maximized *captioned* window must still never hide the dock.
+        let maximized_captioned = ForegroundInfo { zoomed: true, has_caption: true, ..fg("ConsoleWindowClass", MON) };
+        assert!(!should_hide_for(Some(&maximized_captioned), MON, false));
     }
 
     #[test]
@@ -1234,7 +1287,7 @@ mod tests {
     }
 
     #[test]
-    fn maximized_windows_winglass_and_other_monitors_never_hide_the_dock() {
+    fn maximized_windows_taskbarglass_and_other_monitors_never_hide_the_dock() {
         let maximized = ForegroundInfo { zoomed: true, has_caption: true, ..fg("ConsoleWindowClass", MON) };
         assert!(!should_hide_for(Some(&maximized), MON, false));
         // Regression: a game left running keeps QUNS at D3D-fullscreen; a maximized window in
@@ -1257,7 +1310,7 @@ mod tests {
         unsafe {
             let (w_, h_) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
             let make = |style| {
-                CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!("winglass-test"), style, 0, 0, w_, h_, None, None, None, None)
+                CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!("taskbarglass-test"), style, 0, 0, w_, h_, None, None, None, None)
                     .expect("create test window")
             };
             let popup = make(WS_POPUP);

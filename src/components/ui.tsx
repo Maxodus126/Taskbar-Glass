@@ -9,7 +9,7 @@ import { useI18n } from "../i18n";
 import { usePreview } from "../lib/hooks";
 import { useHub } from "../engine/DataHub";
 import { clamp } from "../lib/format";
-import type { ProviderId, Span } from "../types/winglass";
+import type { ProviderId, Span } from "../types/taskbarglass";
 
 export function spanCss(span: Span): CSSProperties {
   const units = span === "1x1" ? 1 : span === "2x1" ? 2 : span === "3x1" ? 3 : 0;
@@ -461,14 +461,16 @@ export function Popover(props: {
       onClose();
     };
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    const onBlur = () => onClose();
+    // No window-blur fallback: the dock/toast overlay windows are created non-activatable
+    // ("focus": false, WS_EX_NOACTIVATE), so any focus shift inside the popover (clicking a
+    // button/slider/input) fires `blur` on the host frame and would close the flyout on the very
+    // interaction meant to use it. Capture-phase pointerdown containment + Escape cover all real
+    // "outside" cases.
     document.addEventListener("pointerdown", onDown, true);
     document.addEventListener("keydown", onKey);
-    window.addEventListener("blur", onBlur);
     return () => {
       document.removeEventListener("pointerdown", onDown, true);
       document.removeEventListener("keydown", onKey);
-      window.removeEventListener("blur", onBlur);
     };
   }, [open, onClose, anchor]);
 

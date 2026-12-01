@@ -2,7 +2,7 @@
 // Click: launch (not running) · focus / minimize (one window) · window list (several windows).
 // Middle-click: start a new instance. Hover a running app: live window previews (WindowPreviewCard).
 // Drop files from Explorer on an icon: open them with that app (`open_files_with`).
-// Right-click: Open / close windows · Pin to / Unpin from WinGlass. Order is stable: pins first (their saved
+// Right-click: Open / close windows · Pin to / Unpin from Taskbar Glass. Order is stable: pins first (their saved
 // order), then unpinned apps in launch order (backend `LAUNCH_ORDER`); focus only moves the indicator.
 
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -16,7 +16,7 @@ import { getHub, useHub } from "../engine/DataHub";
 import { useI18n } from "../i18n";
 import { errorMessage, ipc, subscribe } from "../lib/ipc";
 import { usePreview, useSettings } from "../lib/hooks";
-import type { AppEntry, WidgetProps } from "../types/winglass";
+import type { AppEntry, WidgetProps } from "../types/taskbarglass";
 
 /** Successful icons only; misses are retried (the backend may be busy or the file still loading). */
 const iconCache = new Map<string, string>();

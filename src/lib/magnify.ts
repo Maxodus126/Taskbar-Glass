@@ -1,4 +1,4 @@
-import type { DockPosition } from "../types/winglass";
+import type { DockPosition } from "../types/taskbarglass";
 
 // iOS 26-style dock magnification for icon strips (pinned & running apps).
 //

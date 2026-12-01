@@ -1,6 +1,6 @@
 // 5 surface themes + 3 size presets, applied as CSS custom properties on <html>.
 
-import type { GlassTint, SizePreset, SizeTokens, ThemeId, ThemeTokens } from "../types/winglass";
+import type { GlassTint, SizePreset, SizeTokens, ThemeId, ThemeTokens } from "../types/taskbarglass";
 
 export const THEMES: Record<ThemeId, ThemeTokens> = {
   // iOS Liquid Glass (default): the shader refracts the live desktop through a curved, clear lens.
@@ -96,6 +96,25 @@ export const THEMES: Record<ThemeId, ThemeTokens> = {
     shadow: "0 8px 30px rgb(0 0 0 / 0.5)",
     usesGlassShader: false,
   },
+  // Light liquid glass (default): the same shader lens over a luminous white-pearl capsule, after
+  // LumaBar's default look. Dark themes remain available alongside.
+  "white-glass": {
+    id: "white-glass",
+    scheme: "light",
+    surface: "oklch(94% 0.004 95 / 0.52)",
+    border: "1px solid oklch(98% 0 0 / 0.55)",
+    card: "oklch(97% 0.002 95 / 0.55)",
+    cardBorder: "oklch(100% 0 0 / 0.4)",
+    cardHover: "oklch(100% 0 0 / 0.65)",
+    text: "#17171A",
+    muted: "rgba(40, 40, 48, 0.62)",
+    faint: "rgba(40, 40, 48, 0.34)",
+    track: "rgb(0 0 0 / 0.10)",
+    backdrop: "none",
+    menu: "linear-gradient(180deg in oklch, rgb(255 255 255 / 0.55), rgb(255 255 255 / 0.2) 42%, rgb(255 255 255 / 0.12)), oklch(98% 0.003 95 / 0.85)",
+    shadow: "0 10px 36px rgb(20 20 40 / 0.22), inset 0 1px 0 rgb(255 255 255 / 0.9)",
+    usesGlassShader: true,
+  },
 };
 
 /** Glass tint swatches, fed to the shader as its ambient palette (dominant, mid, far end). Clear = none. */
@@ -140,15 +159,15 @@ export function activeGlassStyle(s: { theme: ThemeId; glassFrostLevel?: number; 
   );
 }
 
-export const THEME_ORDER: ThemeId[] = ["liquid-glass", "matte-glass", "midnight", "white", "black"];
+export const THEME_ORDER: ThemeId[] = ["white-glass", "liquid-glass", "matte-glass", "midnight", "white", "black"];
 
 /** Concentric with the capsule: inner = outer − padding − the pill's 1px border, never under 8px. */
 export const concentric = (radius: number, padding: number): number => Math.max(8, radius - padding - 1);
 
 export const SIZES: Record<SizePreset, SizeTokens> = {
-  compact: { id: "compact", height: 46, padding: 5, gap: 5, unit: 92, radius: 22, cardRadius: concentric(22, 5), icon: 24, font: 11, small: 9, large: 15 },
-  medium: { id: "medium", height: 58, padding: 6, gap: 6, unit: 108, radius: 22, cardRadius: concentric(22, 6), icon: 30, font: 12, small: 10, large: 17 },
-  large: { id: "large", height: 70, padding: 7, gap: 7, unit: 126, radius: 22, cardRadius: concentric(22, 7), icon: 36, font: 13, small: 11, large: 20 },
+  compact: { id: "compact", height: 48, padding: 4, gap: 4, unit: 94, radius: 24, cardRadius: concentric(24, 4), icon: 24, font: 11, small: 9, large: 16 },
+  medium: { id: "medium", height: 60, padding: 5, gap: 5, unit: 110, radius: 28, cardRadius: concentric(28, 5), icon: 30, font: 12, small: 10, large: 20 },
+  large: { id: "large", height: 72, padding: 6, gap: 6, unit: 128, radius: 32, cardRadius: concentric(32, 6), icon: 36, font: 13, small: 11, large: 24 },
 };
 
 export const SIZE_ORDER: SizePreset[] = ["compact", "medium", "large"];
@@ -229,6 +248,7 @@ interface GlassOptics {
 const OPTICS: Partial<Record<ThemeId, GlassOptics>> = {
   "liquid-glass": { tintRgb: [16 / 255, 18 / 255, 24 / 255], frost: [0, 1], rim: 1, refraction: 1, vibrancy: 1.38 },
   "matte-glass": { tintRgb: [14 / 255, 15 / 255, 20 / 255], frost: [0.45, 1], rim: 0.55, refraction: 0.6, vibrancy: 1.12 },
+  "white-glass": { tintRgb: [244 / 255, 244 / 255, 248 / 255], frost: [0, 1], rim: 0.9, refraction: 1, vibrancy: 1.2 },
 };
 
 /** Mirrors `DEFAULT_FROST_LEVEL` in storage/settings.rs: clear enough for the desktop to read through. */

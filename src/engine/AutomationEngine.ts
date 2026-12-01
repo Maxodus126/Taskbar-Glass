@@ -18,11 +18,11 @@ import type {
   RevenueData,
   ToastSpec,
   UpcomingEvent,
-} from "../types/winglass";
+} from "../types/taskbarglass";
 
-const FIRED_KEY = "winglass.automation.fired.v1";
-const REVENUE_KEY = "winglass.automation.revenue.v1";
-const BURN_KEY = "winglass.automation.burn.v1";
+const FIRED_KEY = "taskbarglass.automation.fired.v1";
+const REVENUE_KEY = "taskbarglass.automation.revenue.v1";
+const BURN_KEY = "taskbarglass.automation.burn.v1";
 
 type Fired = Record<string, number>;
 type BurnSample = { t: number; p: number; reset: string | null };
@@ -129,7 +129,7 @@ class AutomationEngineImpl {
   }
 
   private firePreMeeting(up: UpcomingEvent, minutes: number): void {
-    void ipc.mediaPause().catch((err) => console.warn("[winglass] media_pause failed", err));
+    void ipc.mediaPause().catch((err) => console.warn("[taskbarglass] media_pause failed", err));
     this.toast({
       id: `meeting-${up.event.uid}`,
       kind: "calendar",

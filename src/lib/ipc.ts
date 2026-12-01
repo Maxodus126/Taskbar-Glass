@@ -35,7 +35,7 @@ import type {
   Todo,
   ToastSpec,
   WindowPreview,
-} from "../types/winglass";
+} from "../types/taskbarglass";
 
 export type HitRect = [number, number, number, number];
 

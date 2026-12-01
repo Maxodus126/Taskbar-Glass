@@ -24,7 +24,7 @@ import { useI18n, type TranslationKey } from "../i18n";
 import { formatClock, formatDateTime, formatFullDate, formatMediumDate, formatNumericDate, formatTime, formatTimeSeconds } from "../lib/format";
 import { broadcast, errorMessage, ipc } from "../lib/ipc";
 import { useLocalState, useNow, useSettings } from "../lib/hooks";
-import type { Todo, WidgetProps } from "../types/winglass";
+import type { Todo, WidgetProps } from "../types/taskbarglass";
 
 // ---------------------------------------------------------------- Pomodoro
 
@@ -41,7 +41,7 @@ export function PomodoroWidget({ span, instance, preview }: WidgetProps) {
   const { t } = useI18n();
   const focusMs = (settings?.pomodoroFocusMinutes ?? 25) * 60_000;
   const breakMs = (settings?.pomodoroBreakMinutes ?? 5) * 60_000;
-  const [state, setState] = useLocalState<PomodoroState>(`winglass.pomodoro.${instance.instanceId}`, {
+  const [state, setState] = useLocalState<PomodoroState>(`taskbarglass.pomodoro.${instance.instanceId}`, {
     phase: "focus",
     round: 1,
     running: false,
@@ -112,7 +112,7 @@ export function PomodoroWidget({ span, instance, preview }: WidgetProps) {
 
 export function StopwatchWidget({ span, instance, preview }: WidgetProps) {
   const { t } = useI18n();
-  const [state, setState] = useLocalState(`winglass.stopwatch.${instance.instanceId}`, {
+  const [state, setState] = useLocalState(`taskbarglass.stopwatch.${instance.instanceId}`, {
     running: false,
     startedAt: 0,
     accumulatedMs: 0,
@@ -151,7 +151,7 @@ export function StopwatchWidget({ span, instance, preview }: WidgetProps) {
 
 const SAMPLE_TODO_KEYS: TranslationKey[] = ["todos.sample1", "todos.sample2", "todos.sample3"];
 const SAMPLE_TODOS: Todo[] = [
-  { id: 1, listId: "", text: "Ship WinGlass", done: false, position: 0, createdAt: 0 },
+  { id: 1, listId: "", text: "Ship Taskbar Glass", done: false, position: 0, createdAt: 0 },
   { id: 2, listId: "", text: "Reply to design feedback", done: false, position: 1, createdAt: 0 },
   { id: 3, listId: "", text: "Book flights", done: true, position: 2, createdAt: 0 },
 ];
@@ -423,7 +423,7 @@ export function ClockWidget({ span, instance, preview }: WidgetProps) {
   const { t } = useI18n(); // also re-renders on language change: the tile is formatted dates
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement | null>(null);
-  const [timer, setTimer] = useLocalState<QuickTimer>(`winglass.clock.timer.${instance.instanceId}`, null);
+  const [timer, setTimer] = useLocalState<QuickTimer>(`taskbarglass.clock.timer.${instance.instanceId}`, null);
   // Essential while a countdown runs: its end must be noticed even behind a fullscreen app.
   const nowMs = useNow(1000, timer?.kind === "countdown");
   const now = new Date(nowMs);
