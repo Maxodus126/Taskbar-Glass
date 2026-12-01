@@ -7,7 +7,9 @@
 
 use std::os::windows::process::CommandExt;
 use std::process::Command;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Instant;
 
 use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
 use windows::Win32::System::Threading::{
@@ -20,9 +22,26 @@ pub const GUARDIAN_FLAG: &str = "--taskbarglass-guardian";
 
 /// PID of the running guardian (0 = none). Used by `ensure_alive` to respawn a dead guardian.
 static GUARDIAN_PID: AtomicU32 = AtomicU32::new(0);
+/// When the last spawn attempt happened, to back off if spawning keeps failing.
+static LAST_SPAWN: Mutex<Option<Instant>> = Mutex::new(None);
+/// Minimum interval between spawn attempts (prevents a busy-loop spawning a guardian every 500 ms
+/// when OpenProcess/spawn keeps failing, e.g. under AV/policy).
+const SPAWN_BACKOFF: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Launch the guardian for the current process. Failure is logged, never fatal.
 pub fn spawn() {
+    // Back off: caller `ensure_alive` runs every ~500 ms, so if spawning keeps failing we must not
+    // retry every tick. Only attempt once per SPAWN_BACKOFF.
+    let now = Instant::now();
+    {
+        let mut last = LAST_SPAWN.lock().unwrap();
+        if let Some(prev) = *last {
+            if now.duration_since(prev) < SPAWN_BACKOFF {
+                return;
+            }
+        }
+        *last = Some(now);
+    }
     let Ok(exe) = std::env::current_exe() else { return };
     let result = Command::new(exe)
         .arg(GUARDIAN_FLAG)

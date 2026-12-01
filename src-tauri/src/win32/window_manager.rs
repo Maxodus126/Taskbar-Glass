@@ -654,18 +654,10 @@ pub fn should_hide_for(fg: Option<&ForegroundInfo>, dock_monitor: RECT, d3d_full
         && fg.rect.top <= fg.monitor.top + FS_TOLERANCE
         && fg.rect.right >= fg.monitor.right - FS_TOLERANCE
         && fg.rect.bottom >= fg.monitor.bottom - FS_TOLERANCE;
-    // With a hidden taskbar a *maximized* window also covers the whole monitor, even while a
-    // game elsewhere keeps SHQueryUserNotificationState at D3D-fullscreen. A maximized, captioned
-    // window (a regular app) must never hide the dock. But borderless-windowed fullscreen games
-    // (the most common mode) are maximized and captionless and must be treated as fullscreen, so the
-    // zoomed guard only applies to windows that keep a caption.
-    if !covers || (fg.zoomed && fg.has_caption) {
-        return false;
-    }
     // Exclusive fullscreen may keep a caption style; then D3D state must vouch for it.
     // A browser in HTML5-video / F11 fullscreen (Chrome_WidgetWin_*, MozillaWindowClass) covers the
-    // whole monitor while keeping a caption style, and SHQueryUserNotificationState does not report
-    // D3D-exclusive — so a browser covering the monitor counts as fullscreen. We allow a ±2px
+    // whole monitor while keeping a caption style — and may report IsZoomed if F11 was entered while
+    // maximized — and SHQueryUserNotificationState does not report D3D-exclusive. We allow a ±2px
     // tolerance so fractional-DPI rounding / Aero snap don't make real fullscreen fall through, while
     // a regular Electron/Chromium app (Discord, Slack, VS Code, Spotify — same class name) dragged or
     // resized to fill the screen virtually never lands within 2px of the monitor boundary, so it must
@@ -676,6 +668,15 @@ pub fn should_hide_for(fg: Option<&ForegroundInfo>, dock_monitor: RECT, d3d_full
         && (fg.rect.right - fg.monitor.right).abs() <= FS_TOLERANCE
         && (fg.rect.bottom - fg.monitor.bottom).abs() <= FS_TOLERANCE
         && BROWSER_FULLSCREEN.contains(&fg.class.as_str());
+    // With a hidden taskbar a *maximized* window also covers the whole monitor, even while a game
+    // elsewhere keeps SHQueryUserNotificationState at D3D-fullscreen. A maximized, captioned window (a
+    // regular app) must never hide the dock — unless it is a genuine browser fullscreen, which is
+    // evaluated above. Borderless-windowed fullscreen games (the most common mode) are maximized and
+    // captionless and must be treated as fullscreen, so the zoomed guard only applies to captioned,
+    // non-browser windows.
+    if !covers || (fg.zoomed && fg.has_caption && !browser_fullscreen) {
+        return false;
+    }
     !fg.has_caption || d3d_fullscreen || browser_fullscreen
 }
 

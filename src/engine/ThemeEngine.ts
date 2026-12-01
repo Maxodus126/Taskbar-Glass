@@ -195,6 +195,11 @@ export function applyTheme(themeId: ThemeId, sizeId: SizePreset, accent: string)
     "--lb-menu": theme.menu,
     "--lb-shadow": theme.shadow,
     "--lb-accent": accent,
+    // Base ink tokens: the live-glass pill derives its boosted foreground from these, so a
+    // light-scheme theme (white-glass) keeps dark ink even when the wallpaper is dark.
+    "--lb-text-base": theme.text,
+    "--lb-muted-base": theme.muted,
+    "--lb-faint-base": theme.faint,
     "--lb-height": `${size.height}px`,
     "--lb-padding": `${size.padding}px`,
     "--lb-gap": `${size.gap}px`,

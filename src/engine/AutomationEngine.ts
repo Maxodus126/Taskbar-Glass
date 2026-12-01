@@ -44,7 +44,7 @@ function save(key: string, value: unknown): void {
   }
 }
 
-export const RENEWAL_REVENUE_PROVIDERS: ProviderId[] = ["stripe", "polar", "dodo"];
+export const RENEWAL_REVENUE_PROVIDERS: ProviderId[] = ["stripe", "polar", "dodo", "datafast"];
 
 /** Warning level of an AI tier under the quota rule (also drives the tile highlight). */
 export function aiAlertLevel(percent: number, rule: AutomationSettings["aiLimitWarning"] | null | undefined): "warn" | "critical" | null {

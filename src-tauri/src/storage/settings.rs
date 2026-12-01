@@ -318,6 +318,13 @@ impl Settings {
         settings.glass_frost_level = if settings.glass_frost_level.is_finite() { settings.glass_frost_level.clamp(0.0, 1.0) } else { DEFAULT_FROST_LEVEL };
         settings.dock_radius = if settings.dock_radius.is_finite() { settings.dock_radius.clamp(8.0, 34.0) } else { 22.0 };
         settings.glass_refraction = if settings.glass_refraction.is_finite() { settings.glass_refraction.clamp(0.5, 2.0) } else { 1.0 };
+        // Sanitize `theme` against the known set so a foreign/legacy value can't desync
+        // `uses_glass_capture` (Rust) from the rendered theme (TS remaps unknown -> liquid-glass).
+        // Unknown -> default white-glass; the migration above already handled "ios-glass".
+        match settings.theme.as_str() {
+            "liquid-glass" | "matte-glass" | "midnight" | "white" | "black" | "white-glass" => {}
+            _ => settings.theme = "white-glass".into(),
+        }
         settings.schema = SCHEMA;
         (settings, migrated)
     }
