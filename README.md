@@ -1,5 +1,9 @@
 # Taskbar Glass
 
+<p align="center">
+  <img src="docs/logo.png" alt="Taskbar Glass logo" width="160">
+</p>
+
 **A floating, liquid-glass smart dock for Windows 10/11 — a taskbar replacement that bends your wallpaper live.**
 
 Taskbar Glass replaces the Windows taskbar with a slim, always-available dock that surfaces your apps, search, music, calendar, AI usage, system stats and clock in one place. Its flagship **Liquid Glass** backdrop actually *refracts* the live desktop behind it — not a static blur — so wallpaper detail bends around the dock's curved edges while the flat center stays clear.
