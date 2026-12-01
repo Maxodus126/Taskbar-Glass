@@ -177,9 +177,10 @@ export function spanWidth(span: "1x1" | "2x1" | "3x1", size: SizeTokens): number
   return units * size.unit + (units - 1) * size.gap;
 }
 
-export function applyTheme(themeId: ThemeId, sizeId: SizePreset, accent: string): void {
+export function applyTheme(themeId: ThemeId, sizeId: SizePreset, accent: string, scale = 1): void {
   const theme = THEMES[themeId] ?? THEMES["liquid-glass"];
   const size = SIZES[sizeId] ?? SIZES.medium;
+  const s = Math.min(1.5, Math.max(0.6, scale));
   const root = document.documentElement;
   const vars: Record<string, string> = {
     "--lb-surface": theme.surface,
@@ -200,16 +201,16 @@ export function applyTheme(themeId: ThemeId, sizeId: SizePreset, accent: string)
     "--lb-text-base": theme.text,
     "--lb-muted-base": theme.muted,
     "--lb-faint-base": theme.faint,
-    "--lb-height": `${size.height}px`,
-    "--lb-padding": `${size.padding}px`,
-    "--lb-gap": `${size.gap}px`,
-    "--lb-unit": `${size.unit}px`,
-    "--lb-radius": `${size.radius}px`,
-    "--lb-card-radius": `${size.cardRadius}px`,
-    "--lb-icon": `${size.icon}px`,
-    "--lb-font": `${size.font}px`,
-    "--lb-small": `${size.small}px`,
-    "--lb-large": `${size.large}px`,
+    "--lb-height": `${Math.round(size.height * s)}px`,
+    "--lb-padding": `${Math.round(size.padding * s)}px`,
+    "--lb-gap": `${Math.round(size.gap * s)}px`,
+    "--lb-unit": `${Math.round(size.unit * s)}px`,
+    "--lb-radius": `${Math.round(size.radius * s)}px`,
+    "--lb-card-radius": `${Math.round(size.cardRadius * s)}px`,
+    "--lb-icon": `${Math.round(size.icon * s)}px`,
+    "--lb-font": `${Math.round(size.font * s)}px`,
+    "--lb-small": `${Math.round(size.small * s)}px`,
+    "--lb-large": `${Math.round(size.large * s)}px`,
   };
   for (const [k, v] of Object.entries(vars)) root.style.setProperty(k, v);
   root.dataset.theme = theme.id;

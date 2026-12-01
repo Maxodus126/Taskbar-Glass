@@ -514,8 +514,19 @@ function AppearanceTab({ s }: { s: Settings }) {
         <Row label={t("sysmenu.clear")} hint={t("settings.clearHint")}>
           <Toggle label={t("sysmenu.clear")} checked={s.clearMode} onChange={(v) => update((x) => ({ ...x, clearMode: v }))} />
         </Row>
-        <Row label={t("settings.dockHeight")} hint={`${SIZES[s.size].height}px`}>
+        <Row label={t("settings.dockHeight")} hint={`${Math.round(SIZES[s.size].height * (s.scale ?? 1))}px`}>
           <Segmented value={s.size} options={SIZE_ORDER.map((id) => ({ value: id, label: t(`size.${id}`) }))} onChange={(size) => update((x) => ({ ...x, size }))} />
+        </Row>
+        <Row label={t("settings.dockScale")} hint={`${Math.round((s.scale ?? 1) * 100)}%`}>
+          <input
+            type="range"
+            min={0.6}
+            max={1.5}
+            step={0.01}
+            value={s.scale ?? 1}
+            onChange={(e) => update((x) => ({ ...x, scale: parseFloat(e.target.value) }))}
+            className="lb-focus w-full accent-[var(--lb-accent)]"
+          />
         </Row>
         <Row label={t("settings.glassTint")} hint={t("settings.glassTintHint")}>
           <div className="flex gap-1.5" role="radiogroup" aria-label={t("settings.glassTint")}>

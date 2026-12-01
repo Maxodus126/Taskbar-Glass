@@ -176,6 +176,8 @@ pub const SCHEMA: u32 = 7;
 pub struct Settings {
     pub theme: String,
     pub size: String,
+    /// Continuous dock scale (0.6..1.5) multiplying the size preset; 1.0 = the preset's exact size.
+    pub scale: f64,
     pub position: String,
     pub monitor: Option<String>,
     pub taskbar_mode: String,
@@ -227,6 +229,7 @@ impl Default for Settings {
         Self {
             theme: "white-glass".into(),
             size: "medium".into(),
+            scale: 1.0,
             position: "bottom".into(),
             monitor: None,
             taskbar_mode: "completely_hidden".into(),
@@ -318,6 +321,7 @@ impl Settings {
         settings.glass_frost_level = if settings.glass_frost_level.is_finite() { settings.glass_frost_level.clamp(0.0, 1.0) } else { DEFAULT_FROST_LEVEL };
         settings.dock_radius = if settings.dock_radius.is_finite() { settings.dock_radius.clamp(8.0, 34.0) } else { 22.0 };
         settings.glass_refraction = if settings.glass_refraction.is_finite() { settings.glass_refraction.clamp(0.5, 2.0) } else { 1.0 };
+        settings.scale = if settings.scale.is_finite() { settings.scale.clamp(0.6, 1.5) } else { 1.0 };
         // Sanitize `theme` against the known set so a foreign/legacy value can't desync
         // `uses_glass_capture` (Rust) from the rendered theme (TS remaps unknown -> liquid-glass).
         // Unknown -> default white-glass; the migration above already handled "ios-glass".
@@ -339,13 +343,14 @@ impl Settings {
         matches!(self.theme.as_str(), "liquid-glass" | "matte-glass" | "white-glass") && !self.clear_mode
     }
 
-    /// Dock bar height in logical pixels for the size preset.
+    /// Dock bar height in logical pixels for the size preset, scaled by `scale`.
     pub fn dock_height(&self) -> f64 {
-        match self.size.as_str() {
+        let base = match self.size.as_str() {
             "compact" => 46.0,
             "large" => 70.0,
             _ => 58.0,
-        }
+        };
+        base * self.scale.clamp(0.6, 1.5)
     }
 }
 

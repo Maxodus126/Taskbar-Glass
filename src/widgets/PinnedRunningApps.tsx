@@ -100,8 +100,13 @@ function AppButton(props: {
   dropTarget: boolean;
   /** Bumped each time files are dropped on this icon. */
   dropCount: number;
+  /** Drag-reorder of pinned icons: handlers are only wired for pinned apps. */
+  onPinDragStart?: (app: AppEntry, e: React.PointerEvent) => void;
+  onPinDragOver?: (app: AppEntry, e: React.PointerEvent) => void;
+  onPinDragEnd?: (app: AppEntry, e: React.PointerEvent) => void;
+  dragging?: boolean;
 }) {
-  const { app, onError, onHoverStart, onHoverEnd, onDismissPreview, onChanged, dropTarget, dropCount } = props;
+  const { app, onError, onHoverStart, onHoverEnd, onDismissPreview, onChanged, dropTarget, dropCount, onPinDragStart, onPinDragOver, onPinDragEnd, dragging } = props;
   const { t } = useI18n();
   const icon = useIcon(app.iconKey);
   const [menu, setMenu] = useState(false);
@@ -187,12 +192,17 @@ function AppButton(props: {
         data-mag=""
         data-mag-label={app.name}
         data-app-id={app.id}
-        className="lb-icon-btn lb-focus relative flex h-full shrink-0 flex-col items-center justify-center rounded-[12px]"
+        data-no-drag={pinned ? "" : undefined}
+        className={`lb-icon-btn lb-focus relative flex h-full shrink-0 flex-col items-center justify-center rounded-[12px] ${dragging ? "opacity-40" : ""}`}
         style={{ width: "calc(var(--lb-icon) + 12px)" }}
         title={app.windows.length === 1 ? app.windows[0].title : app.name}
         onClick={click}
         onPointerEnter={(e) => onHoverStart(app, e.currentTarget)}
         onPointerLeave={onHoverEnd}
+        onPointerDown={pinned ? (e) => onPinDragStart?.(app, e) : undefined}
+        onPointerMove={pinned ? (e) => onPinDragOver?.(app, e) : undefined}
+        onPointerUp={pinned ? (e) => onPinDragEnd?.(app, e) : undefined}
+        onPointerCancel={pinned ? (e) => onPinDragEnd?.(app, e) : undefined}
         onContextMenu={(e) => {
           // Our own menu, not the dock's layout menu.
           e.preventDefault();
@@ -336,6 +346,66 @@ export function PinnedRunningApps({ preview: previewProp }: WidgetProps) {
   const [drops, setDrops] = useState<Record<string, number>>({});
   const appsRef = useRef(apps);
   appsRef.current = apps;
+
+  // ------------------------------------------------------------ drag-reorder of pinned icons
+  // Reordering applies to the *pinned* subset only (the backend persists pin order). Unpinned apps
+  // always follow pins in launch order, so they are never draggable.
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [pinOrder, setPinOrder] = useState<string[] | null>(null);
+  const dragStart = useRef<{ id: string; x: number; y: number } | null>(null);
+  const moveOver = useRef<string | null>(null);
+  const reject = useRef(false);
+
+  const handlePinDragStart = (app: AppEntry, e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    // Left-click (no movement) must still open/activate: we only claim the drag once it moves.
+    dragStart.current = { id: app.id, x: e.clientX, y: e.clientY };
+    reject.current = false;
+    e.stopPropagation();
+  };
+  const handlePinDragOver = (app: AppEntry, e: React.PointerEvent) => {
+    if (!dragStart.current) return;
+    e.preventDefault();
+    const { id, x, y } = dragStart.current;
+    const dx = e.clientX - x;
+    const dy = e.clientY - y;
+    if (!reject.current && Math.hypot(dx, dy) < 6) return;
+    reject.current = true;
+    setDraggingId(id);
+    if (id !== app.id && moveOver.current !== app.id) {
+      moveOver.current = app.id;
+      // Only reorder between pinned apps.
+      const list = appsRef.current.filter((a) => a.pinnedPath !== null);
+      const from = list.findIndex((a) => a.id === id);
+      const to = list.findIndex((a) => a.id === app.id);
+      if (from >= 0 && to >= 0) {
+        const next = [...list];
+        const [moved] = next.splice(from, 1);
+        next.splice(to, 0, moved);
+        setPinOrder(next.map((a) => a.id));
+      }
+    }
+    e.stopPropagation();
+  };
+  const handlePinDragEnd = (_app: AppEntry, e: React.PointerEvent) => {
+    if (!dragStart.current) {
+      e.stopPropagation();
+      return;
+    }
+    const order = pinOrder;
+    dragStart.current = null;
+    reject.current = false;
+    moveOver.current = null;
+    setDraggingId(null);
+    setPinOrder(null);
+    if (order && order.length > 0) {
+      const currentPins = appsRef.current.filter((a) => a.pinnedPath !== null).map((a) => a.id);
+      if (order.join("|") !== currentPins.join("|")) {
+        void ipc.reorderPins(order).catch((err) => setError(errorMessage(err)));
+      }
+    }
+    e.stopPropagation();
+  };
   useEffect(() => {
     if (preview) return;
     const hit = (p: { x: number; y: number }) =>
@@ -380,9 +450,23 @@ export function PinnedRunningApps({ preview: previewProp }: WidgetProps) {
   return (
     <div className={`flex shrink-0 items-center ${vertical ? "w-full flex-col" : "h-full"}`} title={error ?? undefined}>
       <div data-mag-group="apps" className={`flex items-center gap-[2px] ${vertical ? "w-full flex-col" : "h-full"}`}>
-        {apps.map((app) => (
-          <AppButton key={app.id} app={app} onError={setError} onHoverStart={hoverStart} onHoverEnd={scheduleClose} onDismissPreview={dismissPreview} onChanged={reload} dropTarget={dropId === app.id} dropCount={drops[app.id] ?? 0} />
-        ))}
+        {apps.map((app) => {
+          // While a pinned drag is in progress, render the reordered pin sequence for the pinned subset;
+          // unpinned apps keep their own sequence unchanged.
+          let app2 = app;
+          if (dragStart.current && pinOrder) {
+            const ordered = app.pinnedPath !== null;
+            if (ordered) {
+              const rest = apps.filter((a) => a.pinnedPath === null);
+              const seq = [...pinOrder.map((id) => apps.find((a) => a.id === id)).filter((a): a is AppEntry => !!a), ...rest];
+              const idx = seq.findIndex((a) => a.id === app.id);
+              if (idx >= 0) app2 = seq[idx];
+            }
+          }
+          return (
+            <AppButton key={app.id} app={app2} onError={setError} onHoverStart={hoverStart} onHoverEnd={scheduleClose} onDismissPreview={dismissPreview} onChanged={reload} dropTarget={dropId === app.id} dropCount={drops[app.id] ?? 0} onPinDragStart={handlePinDragStart} onPinDragOver={handlePinDragOver} onPinDragEnd={handlePinDragEnd} dragging={draggingId === app.id} />
+          );
+        })}
         {apps.length === 0 && <div className="whitespace-nowrap px-2 lb-muted">{t("apps.none")}</div>}
       </div>
       {hover && hovered && (

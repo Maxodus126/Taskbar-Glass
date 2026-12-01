@@ -31,7 +31,7 @@ export function currentWindow(): WindowKind {
 function useThemeSync(): void {
   const settings = useSettings();
   useEffect(() => {
-    if (settings) applyTheme(settings.theme, settings.size, settings.accent);
+    if (settings) applyTheme(settings.theme, settings.size, settings.accent, settings.scale);
   }, [settings]);
 }
 

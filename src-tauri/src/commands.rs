@@ -217,6 +217,28 @@ pub fn unpin_app(state: State<'_, AppState>, target: String) -> Result<(), Strin
     save_pins(&state, pins)
 }
 
+/// Reorder the pinned app list (dock order = list order). `targets` is the new order of pin targets;
+/// unknown targets are ignored, and any missing pinned target is appended at the end.
+#[tauri::command]
+pub fn reorder_pins(state: State<'_, AppState>, targets: Vec<String>) -> Result<(), String> {
+    let pins = apps_enum::pins();
+    let ordered: Vec<String> = targets
+        .into_iter()
+        .filter(|t| pins.iter().any(|p| p.target == *t))
+        .collect();
+    let mut next: Vec<apps_enum::Pin> = ordered
+        .iter()
+        .filter_map(|t| pins.iter().find(|p| p.target == *t).cloned())
+        .collect();
+    // Append any pinned targets not named in `targets` (caller may only send the pinned subset).
+    for p in pins {
+        if !next.iter().any(|x| x.target == p.target) {
+            next.push(p);
+        }
+    }
+    save_pins(&state, next)
+}
+
 #[tauri::command]
 pub async fn get_app_icon(key: String) -> Result<Option<String>, String> {
     blocking(move || Ok(apps_enum::icon_data_url(&key))).await

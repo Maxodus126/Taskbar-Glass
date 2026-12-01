@@ -86,6 +86,7 @@ export interface ProviderSettings {
 export interface Settings {
   theme: ThemeId;
   size: SizePreset;
+  scale: number;
   position: DockPosition;
   monitor: string | null;
   taskbarMode: TaskbarMode;
