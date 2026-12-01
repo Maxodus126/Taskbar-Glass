@@ -1,0 +1,61 @@
+TASKBAR GLASS — END USER LICENSE AGREEMENT
+
+This End User License Agreement ("Agreement") is a legal agreement between you
+(either an individual or a single entity) and the Taskbar Glass project
+("Taskbar Glass", "we", "us", or "our") for the Taskbar Glass software
+application, including all associated components, documentation, and updates
+(collectively, the "Software").
+
+By installing, copying, or otherwise using the Software, you agree to be bound
+by the terms of this Agreement. If you do not agree to the terms of this
+Agreement, do not install or use the Software.
+
+1. LICENSE GRANT
+   Subject to the terms of this Agreement, Taskbar Glass grants you a personal,
+   non-exclusive, non-transferable, revocable license to install and use the
+   Software on a single computer for your personal or internal business use.
+
+2. OPEN SOURCE LICENSE
+   The Software is distributed under the MIT License. You may use, copy,
+   modify, merge, publish, distribute, sublicense, and/or sell copies of the
+   Software, provided that the MIT copyright notice and permission notice are
+   included in all copies or substantial portions of the Software. Nothing in
+   this Agreement restricts your rights under the MIT License.
+
+3. RESTRICTIONS
+   You may not, and you agree not to, or enable others to:
+   (a) remove or alter any copyright, trademark, or other proprietary notices
+       contained in the Software;
+   (b) use the Software to infringe the intellectual property rights of any
+       third party;
+   (c) use the Software to violate any applicable law or regulation.
+
+4. PRIVACY AND DATA
+   Taskbar Glass is designed to respect your privacy. The Software does not
+   collect telemetry. All data created or managed by the Software is stored
+   locally on your machine (typically under %APPDATA%\taskbarglass). The
+   Software may contact GitHub Releases to check for updates and may contact
+   third-party services only for features you explicitly configure (such as
+   weather, calendar, revenue, or AI usage providers).
+
+5. DISCLAIMER OF WARRANTY
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+   FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+   DEALINGS IN THE SOFTWARE.
+
+6. TERMINATION
+   This Agreement is effective until terminated. Your rights under this
+   Agreement will terminate automatically without notice if you fail to comply
+   with any term of this Agreement. Upon termination, you shall cease all use
+   of the Software and destroy all copies.
+
+7. GOVERNING LAW
+   This Agreement shall be governed by and construed in accordance with the
+   laws of the jurisdiction in which you reside.
+
+If you have any questions about this Agreement, please visit
+https://github.com/Maxodus126/Taskbar-Glass.

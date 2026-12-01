@@ -32,7 +32,7 @@ Contents:
 
 ## Install
 
-Download `Taskbar Glass_<version>_x64-setup.exe` from the latest [release](https://github.com/Maxodus126/Taskbar-Glass/releases/latest).
+Download `Taskbar Glass_<version>_x64-setup.exe` (NSIS) or the `.msi` from the latest [release](https://github.com/Maxodus126/Taskbar-Glass/releases/latest). Both installers walk you through the **End User License Agreement** before installing — read it and click **I Agree** to continue.
 
 The app is unsigned. If SmartScreen warns, click **More info** → **Run anyway**.
 
@@ -48,6 +48,10 @@ Each release notes list the SHA-256 hash of the installers:
 ```powershell
 Get-FileHash .\Taskbar Glass_*_x64-setup.exe -Algorithm SHA256
 ```
+
+### Uninstall
+
+Uninstall from **Settings → Apps → Installed apps → Taskbar Glass → Uninstall**, or run the uninstaller from the Start Menu folder. Uninstalling removes the app and its Start Menu entries; your local data in `%APPDATA%\taskbarglass` is left intact in case you reinstall.
 
 ## Using the dock
 
@@ -97,3 +101,5 @@ Taskbar Glass collects no personal data.
 ## License
 
 [MIT](LICENSE)
+
+The installers (NSIS and MSI) present the [End User License Agreement](src-tauri/EULA.txt) before installation.

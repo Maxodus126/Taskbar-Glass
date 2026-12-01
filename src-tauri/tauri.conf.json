@@ -63,6 +63,8 @@
   "bundle": {
     "active": true,
     "targets": ["nsis", "msi"],
+    "license": "MIT",
+    "licenseFile": "EULA.txt",
     "createUpdaterArtifacts": true,
     "copyright": "Copyright (c) 2026 Taskbar Glass. MIT License.",
     "homepage": "https://github.com/Maxodus126/Taskbar-Glass",

@@ -950,7 +950,7 @@ pub fn start_fullscreen_watch(app: AppHandle) {
         .spawn(move || {
             let mut hidden = false;
             let mut last_monitor: Option<(i32, i32, u32, u32, u64)> = None;
-            let mut cached_hwnd: isize = 0;
+            let mut cached_hwnd: isize;
             let mut last_housekeeping = Instant::now() - HOUSEKEEPING_EVERY;
             let mut last_broadcast = Instant::now();
             let mut auto = AutoHide::default();
