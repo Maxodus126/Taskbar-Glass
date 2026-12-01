@@ -32,6 +32,8 @@ src-tauri/target/
 *.db-shm
 
 # Local only: AI prompts / agent notes, design drafts, build caches
+# Updater signing private key (never commit; set as TAURI_SIGNING_PRIVATE_KEY secret)
+src-tauri/.tauri-local/
 CLAUDE.md
 SPEC.md
 *PROMPT*.md

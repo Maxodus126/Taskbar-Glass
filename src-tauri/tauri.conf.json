@@ -55,7 +55,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEE2RjUyMjkzQTVGQ0JCQjEKUldTeHUveWxreUwxcG9sVElUNmU3dUwvL2x0UjU2bS94Z2xKNlQxOXpYL051Y1pjZUw1blZpNXcK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDkzNzFBMUI1M0RGOUJBREMKUldUY3V2azl0YUZ4azdQR21ycXVaYW1EbTcwQ1o5Y1dIZk13U1ZIZHJKejVpZDJYd3U0eXNvNS8K",
       "endpoints": ["https://github.com/Maxodus126/Taskbar-Glass/releases/latest/download/latest.json"],
       "windows": { "installMode": "passive" }
     }
