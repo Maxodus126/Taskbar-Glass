@@ -206,6 +206,7 @@ struct RRule {
     until: Option<DateTime<Utc>>,
     by_day: Vec<(i32, Weekday)>,
     by_month_day: Vec<i32>,
+    by_month: Vec<u32>,
 }
 
 fn weekday(code: &str) -> Option<Weekday> {
@@ -249,6 +250,7 @@ fn parse_rrule(raw: &str, start: &EventTime) -> Option<RRule> {
                 }
             }
             "BYMONTHDAY" => rule.by_month_day = v.split(',').filter_map(|d| d.parse().ok()).collect(),
+            "BYMONTH" => rule.by_month = v.split(',').filter_map(|d| d.parse().ok()).collect(),
             _ => {}
         }
     }
@@ -379,11 +381,51 @@ fn expand(start: &EventTime, rule: &RRule, window_end: DateTime<Utc>) -> Vec<Eve
             }
         }
         "YEARLY" => {
-            for i in 0..MAX_ITER.min(500) {
+            // RFC 5545 YEARLY: expand within BYMONTH (or dtstart's month if absent), applying the
+            // same BYDAY / BYMONTHDAY selection as MONTHLY, then step years by INTERVAL.
+            'years: for i in 0..MAX_ITER.min(500) {
                 let year = date0.year() + (i as i64 * rule.interval) as i32;
-                let Some(date) = NaiveDate::from_ymd_opt(year, date0.month(), date0.day()) else { continue };
-                if !push(date, &mut out) {
-                    break;
+                let months: Vec<u32> = if rule.by_month.is_empty() {
+                    vec![date0.month()]
+                } else {
+                    rule.by_month.iter().copied().filter(|&m| (1..=12).contains(&m)).collect()
+                };
+                for mo in &months {
+                    let mut dates: Vec<NaiveDate> = Vec::new();
+                    if !rule.by_month_day.is_empty() {
+                        for &d in &rule.by_month_day {
+                            let dim = days_in_month(year, *mo) as i32;
+                            let day = if d < 0 { dim + d + 1 } else { d };
+                            if let Some(date) = NaiveDate::from_ymd_opt(year, *mo, day.max(1) as u32) {
+                                if day >= 1 && day <= dim {
+                                    dates.push(date);
+                                }
+                            }
+                        }
+                    } else if !rule.by_day.is_empty() {
+                        for &(ord, wd) in &rule.by_day {
+                            if ord != 0 {
+                                if let Some(date) = nth_weekday(year, *mo, ord, wd) {
+                                    dates.push(date);
+                                }
+                            } else {
+                                for n in 1..=5 {
+                                    if let Some(date) = nth_weekday(year, *mo, n, wd) {
+                                        dates.push(date);
+                                    }
+                                }
+                            }
+                        }
+                    } else if let Some(date) = NaiveDate::from_ymd_opt(year, *mo, date0.day().min(days_in_month(year, *mo))) {
+                        dates.push(date);
+                    }
+                    dates.sort_unstable();
+                    dates.dedup();
+                    for date in dates {
+                        if !push(date, &mut out) {
+                            break 'years;
+                        }
+                    }
                 }
             }
         }

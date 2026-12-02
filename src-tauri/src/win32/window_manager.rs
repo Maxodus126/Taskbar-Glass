@@ -921,6 +921,13 @@ fn move_dock_to(app: &AppHandle, monitor_name: String) {
     {
         let state = app.state::<AppState>();
         let mut settings = state.settings.write();
+        // The 35 ms auto-hide poll reports `move_to` every tick the cursor sits on the target
+        // monitor's edge. Skip the write/relayout when the dock is already there: without this
+        // guard, parking the cursor on a secondary edge sustained a SQLite upsert + full relayout
+        // ~28 times/second.
+        if settings.monitor.as_deref() == Some(monitor_name.as_str()) {
+            return;
+        }
         settings.monitor = Some(monitor_name);
         let _ = settings.save(&state.db);
     }

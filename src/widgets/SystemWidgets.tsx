@@ -74,6 +74,25 @@ export function useRadios() {
 
   const state = (key: RadioKey) => (key in optimistic ? optimistic[key] : radios[key]);
 
+  // Clear the optimistic flag as soon as a matching telemetry sample arrives, so the pill does not
+  // visually snap back to the stale radio state when telemetry is slow (the timeout below remains a
+  // fallback for the case no echo ever comes).
+  useEffect(() => {
+    if (!Object.keys(optimistic).length) return;
+    setOptimistic((o) => {
+      const copy = { ...o };
+      let changed = false;
+      (Object.keys(copy) as RadioKey[]).forEach((key) => {
+        const echo = radios[key];
+        if (echo !== null && echo !== undefined) {
+          delete copy[key];
+          changed = true;
+        }
+      });
+      return changed ? copy : o;
+    });
+  }, [telemetry, optimistic]);
+
   const toggle = async (key: RadioKey) => {
     if (preview) return;
     const next = !state(key);

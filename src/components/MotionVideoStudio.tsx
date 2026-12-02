@@ -558,6 +558,14 @@ export function MotionVideoStudio() {
         ? "video/webm;codecs=vp9"
         : "video/webm";
 
+    // Resolve the 2D context before starting the recorder: a null ctx after recorder.start()
+    // would leave the recorder running and isRecording stuck true.
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      setIsRecording(false);
+      return;
+    }
+
     const recorder = new MediaRecorder(stream, {
       mimeType,
       videoBitsPerSecond: 25_000_000, // 25 Mbps high-fidelity 4K bitrate
@@ -582,20 +590,24 @@ export function MotionVideoStudio() {
 
     recorder.start();
 
-    // Render frame by frame deterministically for 100% smooth 60 FPS
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
+    // Drive the export by the wall clock, not a fixed 12 ms sleep: MediaRecorder captures in
+    // real time, so drawing all frames at a fixed 12 ms cadence collapsed a 15 s clip into
+    // ~10.8 s (sped-up content). Frame f is painted when its timestamp arrives.
     const frameStep = 1 / FPS;
-    for (let f = 0; f <= TOTAL_FRAMES; f++) {
-      const t = f * frameStep;
-      renderFrame(ctx, t);
-      setRecordProgress(Math.round((f / TOTAL_FRAMES) * 100));
-      // Give browser time to process the frame
-      await new Promise((resolve) => setTimeout(resolve, 12));
+    const startT = performance.now();
+    try {
+      for (let f = 0; f <= TOTAL_FRAMES; f++) {
+        const t = f * frameStep;
+        const due = startT + t * 1000;
+        const wait = due - performance.now();
+        if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+        renderFrame(ctx, t);
+        setRecordProgress(Math.round((f / TOTAL_FRAMES) * 100));
+      }
+    } finally {
+      // Always stop even if a frame render throws, so the recorder never leaks.
+      if (recorder.state !== "inactive") recorder.stop();
     }
-
-    recorder.stop();
   };
 
   return (

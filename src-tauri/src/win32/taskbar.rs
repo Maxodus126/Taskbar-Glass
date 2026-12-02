@@ -43,6 +43,12 @@ impl TaskbarMode {
 #[derive(Serialize, Deserialize)]
 struct PersistedState {
     original_state: u32,
+    /// PID of the taskbarglass instance that hid the taskbar. The out-of-process guardian only
+    /// repairs the taskbar when this matches the pid it is watching; otherwise a stale guardian
+    /// from a previous, hard-killed instance could restore the taskbar out from under a freshly
+    /// launched session. `0` (legacy files) means "unverifiable — repair anyway".
+    #[serde(default)]
+    owner_pid: u32,
 }
 
 /// `u32::MAX` means "not captured yet".
@@ -63,7 +69,7 @@ fn persist_original(state: u32) {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        if let Ok(json) = serde_json::to_string(&PersistedState { original_state: state }) {
+        if let Ok(json) = serde_json::to_string(&PersistedState { original_state: state, owner_pid: std::process::id() }) {
             let _ = std::fs::write(path, json);
         }
     }
@@ -75,10 +81,10 @@ fn clear_persisted() {
     }
 }
 
-fn read_persisted() -> Option<u32> {
+fn read_persisted() -> Option<PersistedState> {
     let path = state_file()?;
     let text = std::fs::read_to_string(path).ok()?;
-    serde_json::from_str::<PersistedState>(&text).ok().map(|p| p.original_state)
+    serde_json::from_str::<PersistedState>(&text).ok()
 }
 
 /// Primary `Shell_TrayWnd` followed by every `Shell_SecondaryTrayWnd`.
@@ -146,13 +152,18 @@ fn hide_all() {
     }
 }
 
-/// Used by the guardian process after taskbarglass died: if the state file still exists, taskbarglass never
-/// restored, so put the taskbar back exactly as it was. Returns true when a repair happened.
-pub fn repair_from_persisted() -> bool {
+/// Used by the guardian process after taskbarglass died: if the state file still exists and belongs
+/// to the pid this guardian watched, taskbarglass never restored, so put the taskbar back exactly
+/// as it was. A stale guardian from a previous instance whose owner_pid does not match (a fresh
+/// session re-hid the taskbar) must NOT restore. Returns true when a repair happened.
+pub fn repair_from_persisted(watched_pid: u32) -> bool {
     match read_persisted() {
         Some(previous) => {
+            if previous.owner_pid != 0 && previous.owner_pid != watched_pid {
+                return false;
+            }
             show_all();
-            set_state(previous);
+            set_state(previous.original_state);
             clear_persisted();
             true
         }
@@ -164,9 +175,17 @@ pub fn repair_from_persisted() -> bool {
 /// repair the taskbar using the persisted original and keep that as the true original.
 pub fn init() {
     if let Some(previous) = read_persisted() {
-        show_all();
-        set_state(previous);
-        ORIGINAL_STATE.store(previous, Ordering::SeqCst);
+        // The persisted file belongs to our own pid (we wrote it this session) or to nobody we can
+        // verify — if it belongs to another live session, leave the state file alone and just adopt
+        // the current on-screen state so we do not fight a sibling instance.
+        if previous.owner_pid == 0 || previous.owner_pid == std::process::id() {
+            show_all();
+            set_state(previous.original_state);
+            ORIGINAL_STATE.store(previous.original_state, Ordering::SeqCst);
+        } else {
+            let state = get_state();
+            ORIGINAL_STATE.store(state & (ABS_AUTOHIDE | ABS_ALWAYSONTOP), Ordering::SeqCst);
+        }
     } else {
         let state = get_state();
         ORIGINAL_STATE.store(state & (ABS_AUTOHIDE | ABS_ALWAYSONTOP), Ordering::SeqCst);

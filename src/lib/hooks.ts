@@ -54,11 +54,24 @@ export function useSettings(): Settings | null {
   return useHub((s) => s.settings);
 }
 
-export async function patchSettings(mutate: (s: Settings) => Settings): Promise<Settings | null> {
-  const current = getHub().settings ?? (await ipc.getSettings());
-  const next = mutate(structuredClone(current));
-  setHub({ settings: next });
-  return ipc.updateSettings(next);
+// Serializes patchSettings calls: two rapid patches issued before settings finish loading would
+// otherwise both base off the same stale snapshot and overwrite each other.
+let settingsQueue: Promise<unknown> = Promise.resolve();
+
+export function patchSettings(mutate: (s: Settings) => Settings): Promise<Settings | null> {
+  const run = async (): Promise<Settings | null> => {
+    // Re-read the freshest settings at execution time so queued patches compose.
+    const current = getHub().settings ?? (await ipc.getSettings());
+    const next = mutate(structuredClone(current));
+    setHub({ settings: next });
+    return ipc.updateSettings(next);
+  };
+  const p = settingsQueue.then(run, run);
+  settingsQueue = p.then(
+    () => undefined,
+    () => undefined,
+  );
+  return p;
 }
 
 export interface ProviderView<T> {

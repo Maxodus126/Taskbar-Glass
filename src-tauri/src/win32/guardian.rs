@@ -91,7 +91,7 @@ pub fn run(pid: u32) {
     unsafe {
         let Ok(handle) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) else {
             // The watched process is already gone.
-            taskbar::repair_from_persisted();
+            taskbar::repair_from_persisted(pid);
             return;
         };
         let waited = WaitForSingleObject(handle, INFINITE);
@@ -101,7 +101,7 @@ pub fn run(pid: u32) {
         if waited == WAIT_OBJECT_0 {
             // Exit code 0 after a logged quit is normal; anything else is a crash or a hard kill.
             super::exit_log(&format!("guardian: taskbarglass pid {pid} ended with exit code {code:#x}"));
-            taskbar::repair_from_persisted();
+            taskbar::repair_from_persisted(pid);
         }
     }
 }

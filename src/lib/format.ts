@@ -187,14 +187,15 @@ export function formatCountdown(minutes: number, short = false): string {
   if (short && minutes > 0) {
     if (minutes < 60) return `${Math.max(1, Math.ceil(minutes))} min`;
     const hours = Math.floor(minutes / 60);
-    if (hours < 24) return `${hours}h ${Math.round(minutes % 60).toString().padStart(2, "0")}m`;
+    const mins = Math.floor(minutes) % 60;
+    if (hours < 24) return `${hours}h ${mins.toString().padStart(2, "0")}m`;
     return `${Math.round(hours / 24)} ${t("fmt.unitDay")}`;
   }
   if (minutes <= 0 && minutes > -1) return t("fmt.now");
   if (minutes < 0) return t("fmt.startedAgo", { n: Math.round(-minutes) });
   if (minutes < 60) return t("fmt.inMinutes", { n: Math.max(1, Math.ceil(minutes)) });
   const h = Math.floor(minutes / 60);
-  const m = Math.round(minutes % 60);
+  const m = Math.floor(minutes) % 60;
   if (h < 24) return m > 0 ? t("fmt.inHoursMinutes", { h, m: getLang() === "fr" ? m.toString().padStart(2, "0") : m }) : t("fmt.inHours", { h });
   return t("fmt.inDays", { d: Math.round(h / 24) });
 }

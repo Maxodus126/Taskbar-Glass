@@ -36,6 +36,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetForegroundWindow, ShowWindow, SwitchToThisWindow, WM_GETICON, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
     WS_EX_TOOLWINDOW,
 };
+use std::collections::HashMap;
 use windows::core::{BOOL, PCWSTR};
 
 use super::{from_wide, sentinel, wide};
@@ -175,6 +176,30 @@ pub fn process_image_path(pid: u32) -> Option<String> {
     }
 }
 
+// Per-pid exe cache for one `enumerate_windows` pass. Reopening a process handle per window is
+// the single most expensive syscall in `list_apps`; a browser with 30 windows would otherwise pay
+// it 30× per enumeration, and enumeration runs on every foreground change + every 1.5 s.
+thread_local! {
+    static EXE_CACHE: std::cell::RefCell<HashMap<u32, Option<String>>> =
+        std::cell::RefCell::new(HashMap::new());
+}
+
+fn process_image_path_cached(pid: u32) -> Option<String> {
+    EXE_CACHE.with(|cache| {
+        if let Some(hit) = cache.borrow().get(&pid) {
+            return hit.clone();
+        }
+        let path = process_image_path(pid);
+        cache.borrow_mut().insert(pid, path.clone());
+        path
+    })
+}
+
+/// Clear the per-pid exe cache between enumeration passes (pids are recycled quickly on Windows).
+fn reset_exe_cache() {
+    EXE_CACHE.with(|cache| cache.borrow_mut().clear());
+}
+
 pub fn window_pid(hwnd: HWND) -> u32 {
     let mut pid = 0u32;
     unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
@@ -251,7 +276,7 @@ unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> BOOL 
     if pid == unsafe { GetCurrentProcessId() } {
         return BOOL(1);
     }
-    let mut exe = process_image_path(pid).unwrap_or_default();
+    let mut exe = process_image_path_cached(pid).unwrap_or_default();
     if exe.to_ascii_lowercase().ends_with("applicationframehost.exe") {
         if let Some(real) = resolve_uwp_exe(hwnd, pid) {
             exe = real;
@@ -262,6 +287,10 @@ unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> BOOL 
 }
 
 pub(crate) fn enumerate_windows() -> Vec<RawWindow> {
+    // EnumWindows callbacks run synchronously on this thread, so clearing the pass-local cache
+    // here — before any callback uses it — keeps it correct: a pid seen in an earlier pass on
+    // the same thread can never leak into this one.
+    reset_exe_cache();
     let mut out: Vec<RawWindow> = Vec::new();
     unsafe {
         let _ = EnumWindows(Some(enum_windows_proc), LPARAM(&mut out as *mut _ as isize));
@@ -378,7 +407,8 @@ fn version_description(exe: &str) -> Option<String> {
         for (lang, cp) in pairs {
             let key = wide(&format!(r"\StringFileInfo\{lang:04x}{cp:04x}\FileDescription"));
             if VerQueryValueW(data.as_ptr() as *const _, PCWSTR(key.as_ptr()), &mut ptr, &mut len).as_bool() && len > 1 {
-                let text = from_wide(std::slice::from_raw_parts(ptr as *const u16, len as usize)).trim().to_string();
+                // VerQueryValueW's length is in bytes; the slice is UTF-16 units (len/2).
+                let text = from_wide(std::slice::from_raw_parts(ptr as *const u16, (len / 2) as usize)).trim().to_string();
                 if !text.is_empty() {
                     return Some(text);
                 }

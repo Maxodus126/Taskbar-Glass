@@ -439,9 +439,18 @@ export function PinnedRunningApps({ preview: previewProp }: WidgetProps) {
     };
     load();
     const timer = window.setInterval(load, 1500);
-    const off = subscribe("apps:foreground", () => window.setTimeout(load, 60));
+    // Opening/closing an app fires several foreground changes in quick succession; a debounce
+    // coalesces them into a single (cheap, backend-cached) enumeration instead of one full
+    // EnumWindows sweep per event. 120 ms still stays imperceptibly responsive.
+    let fgTimer = 0;
+    const scheduleFg = () => {
+      window.clearTimeout(fgTimer);
+      fgTimer = window.setTimeout(load, 120);
+    };
+    const off = subscribe("apps:foreground", scheduleFg);
     return () => {
       alive = false;
+      window.clearTimeout(fgTimer);
       window.clearInterval(timer);
       off();
     };

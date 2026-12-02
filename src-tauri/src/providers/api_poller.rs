@@ -337,9 +337,11 @@ async fn fetch_grok(ctx: &Ctx) -> R<Outcome> {
         CLIENT.get(format!("https://management-api.x.ai/v1/billing/teams/{team}/prepaid/balance")).bearer_auth(key),
     )
     .await?;
-    // Balance is reported in cents; prepaid credit appears as a negative running total.
+    // Balance is reported in cents; prepaid credit appears as a negative running total. A
+    // positive balance means the account owes money, not that it has credit — using abs() there
+    // would overstate remaining and understate usage.
     let cents = path(&v, "total.val").and_then(num).or_else(|| v.get("total").and_then(num)).ok_or("no balance in response")?;
-    let remaining = cents.abs() / 100.0;
+    let remaining = if cents < 0.0 { -cents / 100.0 } else { 0.0 };
     Ok(Outcome::Data(balance_tiers("Grok", remaining, ctx.settings.providers.grok_budget, "USD")))
 }
 
@@ -474,7 +476,9 @@ async fn fetch_stripe(ctx: &Ctx) -> R<Outcome> {
         }
         let has_more = page.get("has_more").and_then(|h| h.as_bool()).unwrap_or(false);
         starting_after = items.last().and_then(|t| t.get("id")).and_then(|i| i.as_str()).map(String::from);
-        if !has_more || starting_after.is_none() {
+        // An empty page that claims more would leave starting_after None and re-request the same
+        // first page up to 50 times.
+        if !has_more || starting_after.is_none() || items.is_empty() {
             break;
         }
     }
@@ -505,7 +509,8 @@ async fn fetch_polar(ctx: &Ctx) -> R<Outcome> {
         // Polar reports currency amounts in cents.
         let revenue = p.get("revenue").and_then(num).unwrap_or(0.0) / 100.0;
         let net = p.get("net_revenue").and_then(num).map(|n| n / 100.0).unwrap_or(revenue);
-        let day = ts.date_naive();
+        // Bucket by the user's local date (mirrors Buckets::add), not the API's UTC date.
+        let day = ts.with_timezone(&Local).date_naive();
         let age = (today - day).num_days();
         if (0..60).contains(&age) {
             buckets.daily[(59 - age) as usize] += revenue;
@@ -576,7 +581,7 @@ async fn fetch_datafast(ctx: &Ctx) -> R<Outcome> {
         let revenue = row.get("revenue").and_then(num).unwrap_or(0.0);
         let Some(ts) = row.get("timestamp").and_then(|t| t.as_str()) else { continue };
         let day = DateTime::parse_from_rfc3339(ts)
-            .map(|d| d.date_naive())
+            .map(|d| d.with_timezone(&Local).date_naive())
             .or_else(|_| NaiveDate::parse_from_str(&ts[..10.min(ts.len())], "%Y-%m-%d"));
         if let Ok(day) = day {
             let age = (today - day).num_days();
@@ -643,11 +648,13 @@ async fn fetch_gmail(ctx: &Ctx) -> R<Outcome> {
                 .query(&[("q", format!("in:inbox after:{}", local_midnight_epoch())), ("maxResults", "500".into())]),
         )
         .await?;
+        // Prefer the server's resultSizeEstimate: the `messages` array is capped by maxResults
+        // (500) and would undercount a busy inbox. Fall back to the array only when the estimate is
+        // absent.
         let today_count = today
-            .get("messages")
-            .and_then(|m| m.as_array())
-            .map(|m| m.len() as f64)
-            .or_else(|| today.get("resultSizeEstimate").and_then(num))
+            .get("resultSizeEstimate")
+            .and_then(num)
+            .or_else(|| today.get("messages").and_then(|m| m.as_array()).map(|m| m.len() as f64))
             .unwrap_or(0.0);
         return Ok(Outcome::Data(json!({ "unread": unread, "today": today_count, "account": ctx.settings.providers.gmail_address })));
     }
@@ -936,7 +943,14 @@ async fn fetch_weather(ctx: &Ctx) -> R<Outcome> {
     let precip = path(&v, "hourly.precipitation_probability").and_then(|t| t.as_array()).cloned().unwrap_or_default();
     let now_local = path(&v, "current.time").and_then(|t| t.as_str()).unwrap_or("").to_string();
     let now_hour = now_local.get(..13).unwrap_or("");
-    let start = times.iter().position(|t| t.as_str().map(|s| s.get(..13).unwrap_or("") >= now_hour).unwrap_or(false)).unwrap_or(0);
+    let start = times
+        .iter()
+        .position(|t| t.as_str().map(|s| s.get(..13).unwrap_or("") >= now_hour).unwrap_or(false))
+        .unwrap_or_else(|| {
+            // No hourly timestamp is at/after the current hour (API/timezone skew): fall back to
+            // the most recent past hour instead of showing stale hours as "upcoming".
+            times.len().saturating_sub(1)
+        });
     let hourly: Vec<Value> = (start..(start + 12).min(times.len()))
         .map(|i| {
             json!({
@@ -1023,7 +1037,13 @@ async fn fetch_calendar(ctx: &Ctx) -> R<Outcome> {
         }
         return Ok(Outcome::Unconfigured("Add a private ICS / iCal feed URL in Settings › Calendar".into()));
     };
-    let events = ical_parser::fetch_all(&CLIENT, &urls).await?;
+    let events = match ical_parser::fetch_all(&CLIENT, &urls).await {
+        Ok(events) => events,
+        // All remote feeds failed: still show the user's quick-added local events rather than
+        // blanking the whole calendar widget with an error.
+        Err(_) if !local.is_empty() => Vec::new(),
+        Err(e) => return Err(e),
+    };
     let mut events = serde_json::to_value(events).map_err(|e| e.to_string())?;
     if let Some(list) = events.as_array_mut() {
         list.extend(local);

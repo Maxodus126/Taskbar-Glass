@@ -43,6 +43,14 @@ pub fn get_settings(state: State<'_, AppState>) -> Settings {
 #[tauri::command]
 pub fn update_settings(app: AppHandle, state: State<'_, AppState>, settings: Settings) -> Result<Settings, String> {
     let previous = state.settings.read().clone();
+
+    // Run the fallible side effects BEFORE writing the new settings to state/DB: if one fails,
+    // the command returns Err while the previously-loaded settings remain fully intact. Failing
+    // after persisting left the UI reporting failure with the new settings already applied.
+    if previous.launch_at_login != settings.launch_at_login {
+        crate::win32::set_launch_at_login(settings.launch_at_login)?;
+    }
+
     settings.save(&state.db)?;
     *state.settings.write() = settings.clone();
 
@@ -51,9 +59,6 @@ pub fn update_settings(app: AppHandle, state: State<'_, AppState>, settings: Set
     }
     if previous.position != settings.position || previous.size != settings.size || previous.monitor != settings.monitor {
         window_manager::relayout_and_broadcast(&app);
-    }
-    if previous.launch_at_login != settings.launch_at_login {
-        crate::win32::set_launch_at_login(settings.launch_at_login)?;
     }
     if previous.language != settings.language {
         crate::refresh_tray_language(&app, &settings.language);
@@ -123,6 +128,11 @@ pub fn set_dock_position(app: AppHandle, state: State<'_, AppState>, position: S
 
 #[tauri::command]
 pub fn set_taskbar_mode(app: AppHandle, state: State<'_, AppState>, mode: String) -> Result<(), String> {
+    // Validate against the known set before touching the OS taskbar: TaskbarMode::parse maps any
+    // unknown string to AutoHide, which would hide the Windows taskbar on a bad payload.
+    if !["native", "auto_hide", "completely_hidden"].contains(&mode.as_str()) {
+        return Err(format!("invalid taskbar mode '{mode}'"));
+    }
     let parsed = TaskbarMode::parse(&mode);
     let settings = {
         let mut settings = state.settings.write();
@@ -213,7 +223,9 @@ pub async fn pin_app(state: State<'_, AppState>, target: String, name: String, i
 #[tauri::command]
 pub fn unpin_app(state: State<'_, AppState>, target: String) -> Result<(), String> {
     let mut pins = apps_enum::pins();
-    pins.retain(|p| p.target != target);
+    // Matches pin_app's case-insensitive dedupe, so a pin whose on-disk casing differs from what
+    // the frontend echoes is still removable.
+    pins.retain(|p| !p.target.eq_ignore_ascii_case(&target));
     save_pins(&state, pins)
 }
 
@@ -222,17 +234,18 @@ pub fn unpin_app(state: State<'_, AppState>, target: String) -> Result<(), Strin
 #[tauri::command]
 pub fn reorder_pins(state: State<'_, AppState>, targets: Vec<String>) -> Result<(), String> {
     let pins = apps_enum::pins();
+    let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
     let ordered: Vec<String> = targets
         .into_iter()
-        .filter(|t| pins.iter().any(|p| p.target == *t))
+        .filter(|t| pins.iter().any(|p| same(&p.target, t)))
         .collect();
     let mut next: Vec<apps_enum::Pin> = ordered
         .iter()
-        .filter_map(|t| pins.iter().find(|p| p.target == *t).cloned())
+        .filter_map(|t| pins.iter().find(|p| same(&p.target, t)).cloned())
         .collect();
     // Append any pinned targets not named in `targets` (caller may only send the pinned subset).
     for p in pins {
-        if !next.iter().any(|x| x.target == p.target) {
+        if !next.iter().any(|x| same(&x.target, &p.target)) {
             next.push(p);
         }
     }

@@ -560,8 +560,12 @@ fn write_clipboard(content: &Content) -> Result<(), String> {
             let _ = set_data(format_id(w!("PNG")), png);
         }
     }
+    // Record our own write's sequence number while the clipboard is still held and before the
+    // WM_CLIPBOARDUPDATE for it can be delivered: otherwise the listener may see seq != OWN_SEQ
+    // and capture the exact content we just put there as a new, duplicate top-of-history entry.
+    let seq = unsafe { GetClipboardSequenceNumber() };
+    OWN_SEQ.store(seq, Ordering::SeqCst);
     drop(guard);
-    OWN_SEQ.store(unsafe { GetClipboardSequenceNumber() }, Ordering::SeqCst);
     Ok(())
 }
 

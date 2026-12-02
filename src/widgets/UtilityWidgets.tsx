@@ -261,11 +261,25 @@ export function QuickNotesWidget({ span, instance, preview }: WidgetProps) {
   const [saved, setSaved] = useState(true);
   const ref = useRef<HTMLDivElement | null>(null);
   const timer = useRef<number | null>(null);
+  // Holds the newest typed text so an unmount can flush it even before the debounce fires.
+  const latest = useRef("");
 
   useEffect(() => {
     if (preview) return;
     ipc.getNote(id).then(setText).catch(() => undefined);
   }, [id, preview]);
+
+  // Flush any pending debounced edit when the widget unmounts (layout change / fullscreen /
+  // app exit) — otherwise the last keystrokes within the 400 ms debounce window are lost.
+  useEffect(() => {
+    return () => {
+      if (timer.current) {
+        window.clearTimeout(timer.current);
+        const v = latest.current;
+        if (v !== "") void ipc.saveNote(id, v);
+      }
+    };
+  }, [id]);
 
   const flush = useCallback(
     (value: string) => {
@@ -278,6 +292,7 @@ export function QuickNotesWidget({ span, instance, preview }: WidgetProps) {
 
   const onChange = (value: string) => {
     setText(value);
+    latest.current = value;
     setSaved(false);
     if (timer.current) window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => flush(value), 400);
@@ -331,9 +346,26 @@ const DEFAULT_WORLD_CLOCKS = [
 ];
 
 function AnalogClock({ date, timeZone, size }: { date: Date; timeZone: string; size: number }) {
-  const parts = new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", minute: "numeric", hour12: false }).formatToParts(date);
-  const h = Number(parts.find((p) => p.type === "hour")?.value ?? 0) % 24;
-  const m = Number(parts.find((p) => p.type === "minute")?.value ?? 0);
+  let h = 0;
+  let m = 0;
+  let valid = true;
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", minute: "numeric", hour12: false }).formatToParts(date);
+    h = Number(parts.find((p) => p.type === "hour")?.value ?? 0) % 24;
+    m = Number(parts.find((p) => p.type === "minute")?.value ?? 0);
+  } catch {
+    // Invalid IANA zone typed in Settings would otherwise throw in render and blank the whole
+    // dock window; render a muted placeholder instead (mirrors the text path's badZone fallback).
+    valid = false;
+  }
+  if (!valid) {
+    return (
+      <svg width={size} height={size} className="shrink-0" aria-label="Invalid time zone">
+        <circle cx={size / 2} cy={size / 2} r={size / 2 - 0.5} fill="#1C1C22" />
+        <text x={size / 2} y={size / 2 + 1} textAnchor="middle" dominantBaseline="middle" fontSize={size * 0.45} fill="#A7B0C0">?</text>
+      </svg>
+    );
+  }
   const night = h < 6 || h >= 19;
   const hourAngle = ((h % 12) + m / 60) * 30;
   const minuteAngle = m * 6;

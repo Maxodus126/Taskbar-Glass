@@ -128,8 +128,9 @@ pub fn run() {
         // A previous instance may have died hard without restoring the taskbar; the earlier instance's
         // own guardian may also be gone. Repair from the persisted original state before refusing to
         // start (idempotent, no-op when nothing was persisted) so a hung instance can never strand the
-        // Windows taskbar hidden.
-        win32::taskbar::repair_from_persisted();
+        // Windows taskbar hidden. Only files with no verifiable owner (legacy) are repaired here: a
+        // state file owned by the still-running sibling must not be undone.
+        win32::taskbar::repair_from_persisted(std::process::id());
         return;
     };
 

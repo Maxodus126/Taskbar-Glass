@@ -340,8 +340,12 @@ export function attachMagnifier(pill: HTMLElement, opts: MagnifierOptions): () =
       label.style.opacity = show ? String(Math.min(1, (hit.t.scale - 1.2) * 8)) : "0";
     }
 
-    if (!inside && settled) {
-      stop();
+    if (settled) {
+      // At rest: stop looping. While the pointer rests *inside* the dock, keep the last
+      // published hover state but re-arm only on the next move (onMove → start()); a settled
+      // frame still schedules the next frame until the cursor moves, so the 24/7 dock would
+      // otherwise burn a full 60 fps WebGL composite for as long as the pointer stays still.
+      if (!inside) stop();
       return;
     }
     raf = requestAnimationFrame(frame);
