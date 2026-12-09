@@ -11,7 +11,7 @@
 import { Check, Speaker, Volume, Volume1, Volume2, VolumeX } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AppIcon } from "../components/AppIcon";
-import { Popover, WidgetCard } from "../components/ui";
+import { Popover, StableValue, WidgetCard } from "../components/ui";
 import { useI18n } from "../i18n";
 import { errorMessage, ipc, on } from "../lib/ipc";
 import { usePreview } from "../lib/hooks";
@@ -152,7 +152,8 @@ function useAppSessions(open: boolean): [AppAudio[], (next: AppAudio[]) => void,
         .getAudioSessions()
         .then((list) => {
           if (!alive) return;
-          setApps(list);
+          // Same sessions as a second ago: keep the array, no re-render of every row.
+          setApps((prev) => (JSON.stringify(prev) === JSON.stringify(list) ? prev : list));
           setError(null);
         })
         .catch((e) => alive && setError(errorMessage(e)));
@@ -251,18 +252,23 @@ export function VolumeWidget({ span, preview: previewProp }: WidgetProps) {
   const [pending, setPending] = useState<number | null>(null);
   const lastWheel = useRef(0);
   const queued = useRef(0);
+  /** Slider level waiting to be sent (wheel notches queued after it are added on top). */
+  const target = useRef<number | null>(null);
   const inFlight = useRef(false);
 
   const shown = pending ?? state.volume;
   const level = volumeLevel(shown, state.muted);
 
-  const flushWheel = useCallback(() => {
-    if (inFlight.current || queued.current === 0) return;
+  // One request in flight, the latest intent sent next: a slider drag fired one call per pixel, unordered, and
+  // each answer reset the optimistic level, so the knob jumped back mid-drag.
+  const flush = useCallback(() => {
+    if (inFlight.current || (queued.current === 0 && target.current === null)) return;
     const delta = queued.current;
+    const level = target.current;
     queued.current = 0;
+    target.current = null;
     inFlight.current = true;
-    ipc
-      .audioStep(delta)
+    (level === null ? ipc.audioStep(delta) : ipc.audioSetVolume(Math.min(100, Math.max(0, level + delta))))
       .then((s) => {
         setAudio(s);
         setError(null);
@@ -270,7 +276,7 @@ export function VolumeWidget({ span, preview: previewProp }: WidgetProps) {
       .catch((e) => setError(errorMessage(e)))
       .finally(() => {
         inFlight.current = false;
-        if (queued.current !== 0) flushWheel();
+        if (queued.current !== 0 || target.current !== null) flush();
         else setPending(null);
       });
   }, []);
@@ -279,7 +285,7 @@ export function VolumeWidget({ span, preview: previewProp }: WidgetProps) {
     if (preview || !state.available || !step) return;
     queued.current += step;
     setPending((p) => Math.min(100, Math.max(0, (p ?? state.volume) + step)));
-    flushWheel();
+    flush();
   };
 
   // Wheel over the dock card itself (stopPropagation keeps the dock from scrolling horizontally).
@@ -296,14 +302,9 @@ export function VolumeWidget({ span, preview: previewProp }: WidgetProps) {
 
   const setVolume = (v: number) => {
     setPending(v);
-    ipc
-      .audioSetVolume(v)
-      .then((s) => {
-        setAudio(s);
-        setError(null);
-      })
-      .catch((e) => setError(errorMessage(e)))
-      .finally(() => setPending(null));
+    queued.current = 0; // the knob's position supersedes notches still waiting
+    target.current = v;
+    flush();
   };
 
   const toggleMute = () => {
@@ -328,7 +329,7 @@ export function VolumeWidget({ span, preview: previewProp }: WidgetProps) {
     if (!state.available) setOpen(false);
   }, [state.available]);
 
-  const label = state.available ? (state.muted ? t("volume.muted") : `${shown}%`) : "—";
+  const label = state.available ? (state.muted ? t("volume.muted") : `${shown}%`) : "–";
   const wide = span !== "1x1";
 
   return (
@@ -340,8 +341,9 @@ export function VolumeWidget({ span, preview: previewProp }: WidgetProps) {
           onClick={() => !preview && state.available && setOpen((o) => !o)}
           onWheel={onCardWheel}
           className="cursor-pointer gap-2"
+          fit="icon"
         >
-          <div data-testid="volume-widget" className={`flex w-full min-w-0 items-center gap-2 ${wide ? "" : "justify-center"}`}>
+          <div data-testid="volume-widget" className={`flex min-w-0 items-center gap-2 ${wide ? "w-full" : "justify-center"}`}>
             <VolumeGlyph level={state.available ? level : "muted"} size={wide ? 18 : 17} />
             {wide ? (
               <div className="min-w-0 flex-1 leading-tight">
@@ -357,14 +359,14 @@ export function VolumeWidget({ span, preview: previewProp }: WidgetProps) {
                 </div>
               </div>
             ) : (
-              <span className="truncate font-semibold tabular-nums" style={{ fontSize: "var(--lb-small)" }}>
-                {state.available ? (state.muted ? "0%" : `${shown}%`) : "—"}
-              </span>
+              <StableValue widest="100%" className="font-semibold tabular-nums" style={{ fontSize: "var(--lb-small)" }}>
+                {state.available ? (state.muted ? "0%" : `${shown}%`) : "–"}
+              </StableValue>
             )}
           </div>
         </WidgetCard>
       <Popover anchor={ref} open={open && !preview} onClose={() => setOpen(false)} width={320}>
-        <div data-testid="volume-popover" className="lb-thin-scroll -mr-1.5 flex max-h-[420px] flex-col gap-3 overflow-y-auto pr-1.5">
+        <div data-testid="volume-popover" className="lb-thin-scroll -me-1.5 flex max-h-[420px] flex-col gap-3 overflow-y-auto pe-1.5">
           <div className="flex items-center gap-2">
             <button
               data-testid="volume-mute"
@@ -377,12 +379,13 @@ export function VolumeWidget({ span, preview: previewProp }: WidgetProps) {
             </button>
             <VolumeSlider
               testId="volume-slider"
-              value={state.muted ? 0 : shown}
+              // A drag while muted moves the knob at once (the backend un-mutes on a level above 0, #31).
+              value={state.muted && pending === null ? 0 : shown}
               onChange={setVolume}
               onStep={stepMaster}
               label={t("volume.title")}
             />
-            <span className="w-10 shrink-0 text-right font-semibold tabular-nums">{state.muted ? "0%" : `${shown}%`}</span>
+            <span className="w-10 shrink-0 text-end font-semibold tabular-nums">{state.muted && pending === null ? "0%" : `${shown}%`}</span>
           </div>
           <div className="flex flex-col gap-1">
             <div className="lb-faint uppercase tracking-wide" style={{ fontSize: "calc(var(--lb-small) - 1px)" }}>
@@ -393,7 +396,7 @@ export function VolumeWidget({ span, preview: previewProp }: WidgetProps) {
                 <button
                   key={d.id}
                   data-testid="volume-device"
-                  className="lb-row flex w-full items-center gap-2 rounded-lg border-none bg-transparent px-2 py-1.5 text-left"
+                  className="lb-row flex w-full items-center gap-2 rounded-lg border-none bg-transparent px-2 py-1.5 text-start"
                   data-active={d.isDefault}
                   style={{ color: "var(--lb-text)" }}
                   onClick={() => pickDevice(d.id)}

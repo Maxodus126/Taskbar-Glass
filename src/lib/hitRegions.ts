@@ -5,7 +5,8 @@
 // shown: a flyout / preview / menu is open or a text field has focus.
 
 import { useEffect, type RefObject } from "react";
-import { ipc, type HitRect } from "./ipc";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { ipc, subscribe, type HitRect } from "./ipc";
 
 const elements = new Set<HTMLElement>();
 const holdElements = new Set<HTMLElement>();
@@ -30,10 +31,7 @@ function flush(): void {
   // Only fields you type in hold the dock: a file / checkbox / colour input keeps focus after use (the image
   // frame's file picker did) and would keep an auto-hiding dock shown forever.
   const textInput = active instanceof HTMLInputElement && !["file", "checkbox", "radio", "button", "submit", "range", "color"].includes(active.type);
-  // `document.hasFocus()` is always false here: the dock/toast overlay windows are never activated
-  // ("focus": false, WS_EX_NOACTIVATE), so the focus is held by the underlying desktop app. Gate on
-  // the active element instead so a focused input inside the dock genuinely holds the auto-hide.
-  const typing = textInput || active instanceof HTMLTextAreaElement;
+  const typing = document.hasFocus() && (textInput || active instanceof HTMLTextAreaElement);
   const hold = capture || typing || [...holdElements].some((el) => el.isConnected);
   const cssWidth = window.innerWidth;
   const key = JSON.stringify([rects, capture, hold, cssWidth]);
@@ -52,11 +50,18 @@ function ensureStarted(): void {
   if (started) return;
   started = true;
   // Catch CSS transitions / layout shifts that no observer reports.
-  window.setInterval(scheduleHitFlush, 250);
+  // Not while the dock is slid away (DataHub sets data-hidden): nothing is interactive then.
+  window.setInterval(() => document.documentElement.dataset.hidden !== "true" && scheduleHitFlush(), 250);
   window.addEventListener("resize", scheduleHitFlush);
   window.addEventListener("focusin", scheduleHitFlush);
   window.addEventListener("focusout", scheduleHitFlush);
   window.addEventListener("blur", scheduleHitFlush);
+  // Backend watchdog (window_manager `StaleHold`): a hold outlived the pointer, the buttons and focus. A synthetic
+  // blur closes everything that listens for it: popovers, menus, the tray overflow, previews, magnification, drags.
+  const label = getCurrentWindow().label;
+  subscribe("dock:release-holds", (target) => {
+    if (target === label) window.dispatchEvent(new Event("blur"));
+  });
 }
 
 /** `hold`: while registered, the element keeps an auto-hiding dock shown (flyouts, previews). */
@@ -86,6 +91,31 @@ export function pushCapture(): () => void {
     released = true;
     captureCount = Math.max(0, captureCount - 1);
     scheduleHitFlush();
+  };
+}
+
+/**
+ * `pushCapture` for a pointer drag: `end` also runs on a window-level pointerup / pointercancel / blur, so a drag
+ * whose element lost its pointer capture or unmounted still ends. Otherwise the whole dock window stayed
+ * interactive (clicks on the desktop under it lost) and auto-hide stayed held. `end` must be idempotent.
+ */
+export function pushDragCapture(end: (e: Event) => void): () => void {
+  const release = pushCapture();
+  // A move with no button down means the release was lost: cancel (not a drop) instead of keeping the whole window
+  // eating clicks (#35, half the screen dead until the dock lost focus).
+  const move = (e: PointerEvent) => {
+    if ((e.buttons & 1) === 0) end(new Event("pointercancel"));
+  };
+  window.addEventListener("pointerup", end);
+  window.addEventListener("pointercancel", end);
+  window.addEventListener("blur", end);
+  window.addEventListener("pointermove", move);
+  return () => {
+    window.removeEventListener("pointerup", end);
+    window.removeEventListener("pointercancel", end);
+    window.removeEventListener("blur", end);
+    window.removeEventListener("pointermove", move);
+    release();
   };
 }
 

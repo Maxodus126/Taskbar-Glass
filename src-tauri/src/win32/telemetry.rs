@@ -10,7 +10,7 @@ use windows::Networking::NetworkOperators::{
     NetworkOperatorTetheringManager, TetheringOperationStatus, TetheringOperationalState,
 };
 use windows::Win32::Foundation::{FILETIME, HWND, LPARAM, WPARAM};
-use windows::Win32::Globalization::{GetLocaleInfoW, LOCALE_SISO639LANGNAME2};
+use windows::Win32::Globalization::{GetLocaleInfoW, LOCALE_SISO639LANGNAME2, LOCALE_SNATIVEDISPLAYNAME};
 use windows::Win32::Foundation::ERROR_BUFFER_OVERFLOW;
 use windows::Win32::NetworkManagement::IpHelper::{
     FreeMibTable, GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST,
@@ -20,21 +20,13 @@ use windows::Win32::NetworkManagement::IpHelper::{
 use windows::Win32::Networking::WinSock::AF_UNSPEC;
 use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
 use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
-use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoSetProxyBlanket,
-    EOAC_NONE, RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE,
-};
+use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
-use windows::Win32::System::Rpc::{RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE};
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::GetSystemTimes;
-use windows::Win32::System::Variant::VARIANT;
-use windows::Win32::System::Wmi::{
-    IWbemLocator, IWbemServices, WBEM_FLAG_FORWARD_ONLY, WBEM_FLAG_RETURN_IMMEDIATELY, WBEM_INFINITE, WbemLocator,
-};
-use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayout;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayout, GetKeyboardLayoutList, HKL};
 use windows::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, PostMessageW, WM_INPUTLANGCHANGEREQUEST};
-use windows::core::{BSTR, w};
+use windows::core::w;
 
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
@@ -74,7 +66,7 @@ pub struct TelemetrySample {
     pub disk_total_gb: f64,
     pub keyboard_layout: String,
     pub radios: RadioStatus,
-    /// "ethernet" | "wifi" | "disconnected" — the interface carrying the default route.
+    /// "ethernet" | "wifi" | "disconnected", the interface carrying the default route.
     pub network_type: &'static str,
     /// Friendly adapter name ("Ethernet", "Wi-Fi 2"…) when connected.
     pub network_adapter: Option<String>,
@@ -237,7 +229,7 @@ impl NetMeter {
     }
 }
 
-fn memory() -> (f64, f64, f64) {
+pub(crate) fn memory() -> (f64, f64, f64) {
     let mut status = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
     if unsafe { GlobalMemoryStatusEx(&mut status) }.is_err() {
         return (0.0, 0.0, 0.0);
@@ -273,106 +265,93 @@ fn battery() -> (bool, Option<u8>, bool) {
     (has_battery, percent, status.ACLineStatus == 1)
 }
 
-/// ISO 639-2 code of the foreground window's input language, uppercased ("ENG", "FRA").
-pub fn keyboard_layout() -> String {
+/// One installed keyboard in the Keyboard tile's list.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyboardLayoutEntry {
+    /// The HKL, handed back as is to `set_keyboard_layout`.
+    pub hkl: i64,
+    /// ISO 639-2 code, uppercased ("FRA"), as on the tile.
+    pub code: String,
+    /// The language in its own words ("Français (France)", "English (South Africa)").
+    pub name: String,
+    /// The foreground app types with it.
+    pub active: bool,
+}
+
+fn locale_text(langid: u32, kind: u32) -> Option<String> {
+    let mut buf = [0u16; 128];
+    let len = unsafe { GetLocaleInfoW(langid, kind, Some(&mut buf)) };
+    (len > 0).then(|| from_wide(&buf))
+}
+
+fn iso_code(hkl: HKL) -> String {
+    let langid = (hkl.0 as usize & 0xFFFF) as u32;
+    locale_text(langid, LOCALE_SISO639LANGNAME2).map(|s| s.to_uppercase()).unwrap_or_else(|| format!("{langid:04X}"))
+}
+
+fn foreground_layout() -> HKL {
     unsafe {
         let fg = HWND(sentinel::last_external_foreground() as *mut core::ffi::c_void);
         let thread = if fg.is_invalid() { 0 } else { GetWindowThreadProcessId(fg, None) };
-        let hkl = GetKeyboardLayout(thread);
-        let langid = (hkl.0 as usize & 0xFFFF) as u32;
-        let mut buf = [0u16; 16];
-        let len = GetLocaleInfoW(langid, LOCALE_SISO639LANGNAME2, Some(&mut buf));
-        if len > 0 { from_wide(&buf).to_uppercase() } else { format!("{langid:04X}") }
+        GetKeyboardLayout(thread)
     }
 }
 
-/// Ask the foreground app to switch to the next installed input language (like Win+Space).
-pub fn cycle_keyboard_layout() -> Result<(), String> {
+fn installed_layouts() -> Vec<HKL> {
+    unsafe {
+        let mut list = vec![HKL::default(); GetKeyboardLayoutList(None).max(0) as usize];
+        let got = GetKeyboardLayoutList(Some(&mut list)).max(0) as usize;
+        list.truncate(got);
+        list
+    }
+}
+
+/// ISO 639-2 code of the foreground window's input language, uppercased ("ENG", "FRA").
+pub fn keyboard_layout() -> String {
+    iso_code(foreground_layout())
+}
+
+/// Installed keyboards in Windows' order. shortcut: a row names the language only, so two layouts of one language look
+/// alike; read the layout's « Layout Display Name » from the registry if someone installs both.
+pub fn keyboard_layouts() -> Vec<KeyboardLayoutEntry> {
+    let current = foreground_layout();
+    installed_layouts()
+        .into_iter()
+        .map(|hkl| {
+            let langid = (hkl.0 as usize & 0xFFFF) as u32;
+            let name = locale_text(langid, LOCALE_SNATIVEDISPLAYNAME).map(|n| {
+                let mut chars = n.chars();
+                chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
+            });
+            KeyboardLayoutEntry { hkl: hkl.0 as isize as i64, code: iso_code(hkl), name: name.unwrap_or_else(|| iso_code(hkl)), active: hkl == current }
+        })
+        .collect()
+}
+
+/// Switch the foreground app to an installed keyboard the user picked (every app, while Windows keeps one input
+/// language for all). Only a keyboard Windows lists is posted.
+pub fn set_keyboard_layout(hkl: i64) -> Result<(), String> {
+    let hkl = installed_layouts().into_iter().find(|h| h.0 as isize as i64 == hkl).ok_or_else(|| "this keyboard is not installed".to_string())?;
     let fg = HWND(sentinel::last_external_foreground() as *mut core::ffi::c_void);
     if fg.is_invalid() {
         return Err("no foreground window to switch".into());
     }
-    // HKL_NEXT = 1
-    unsafe { PostMessageW(Some(fg), WM_INPUTLANGCHANGEREQUEST, WPARAM(0), LPARAM(1)) }.map_err(|e| e.to_string())
+    unsafe { PostMessageW(Some(fg), WM_INPUTLANGCHANGEREQUEST, WPARAM(0), LPARAM(hkl.0 as isize)) }.map_err(|e| e.to_string())
 }
 
-// ---------------------------------------------------------------------------------------------
-// CPU temperature via WMI (no admin needed for the perf-counter thermal zone class)
-// ---------------------------------------------------------------------------------------------
-
-struct Wmi {
-    services: IWbemServices,
-}
-
-impl Wmi {
-    fn connect() -> Option<Wmi> {
-        unsafe {
-            let locator: IWbemLocator = CoCreateInstance(&WbemLocator, None, CLSCTX_INPROC_SERVER).ok()?;
-            let services = locator
-                .ConnectServer(&BSTR::from("ROOT\\CIMV2"), &BSTR::new(), &BSTR::new(), &BSTR::new(), 0, &BSTR::new(), None)
-                .ok()?;
-            CoSetProxyBlanket(
-                &services,
-                RPC_C_AUTHN_WINNT,
-                RPC_C_AUTHZ_NONE,
-                None,
-                RPC_C_AUTHN_LEVEL_CALL,
-                RPC_C_IMP_LEVEL_IMPERSONATE,
-                None,
-                EOAC_NONE,
-            )
-            .ok()?;
-            Some(Wmi { services })
-        }
-    }
-
-    /// Highest thermal-zone temperature in °C.
-    fn cpu_temperature(&self) -> Option<f64> {
-        unsafe {
-            let enumerator = self
-                .services
-                .ExecQuery(
-                    &BSTR::from("WQL"),
-                    &BSTR::from("SELECT HighPrecisionTemperature, Temperature FROM Win32_PerfFormattedData_Counters_ThermalZoneInformation"),
-                    WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY,
-                    None,
-                )
-                .ok()?;
-            let mut best: Option<f64> = None;
-            loop {
-                let mut objects = [None];
-                let mut returned = 0u32;
-                let hr = enumerator.Next(WBEM_INFINITE, &mut objects, &mut returned);
-                if hr.is_err() || returned == 0 {
-                    break;
-                }
-                let Some(obj) = objects[0].take() else { break };
-                let mut value = VARIANT::default();
-                let mut celsius = None;
-                if obj.Get(w!("HighPrecisionTemperature"), 0, &mut value, None, None).is_ok() {
-                    if let Ok(tenths_kelvin) = i64::try_from(&value).or_else(|_| u32::try_from(&value).map(i64::from)) {
-                        if tenths_kelvin > 0 {
-                            celsius = Some(tenths_kelvin as f64 / 10.0 - 273.15);
-                        }
-                    }
-                }
-                if celsius.is_none() {
-                    let mut value = VARIANT::default();
-                    if obj.Get(w!("Temperature"), 0, &mut value, None, None).is_ok() {
-                        if let Ok(kelvin) = i64::try_from(&value).or_else(|_| u32::try_from(&value).map(i64::from)) {
-                            if kelvin > 0 {
-                                celsius = Some(kelvin as f64 - 273.15);
-                            }
-                        }
-                    }
-                }
-                if let Some(c) = celsius.filter(|c| (-20.0..150.0).contains(c)) {
-                    best = Some(best.map_or(c, |b: f64| b.max(c)));
-                }
-            }
-            best
-        }
-    }
+/// Hottest thermal zone in °C (CPU temperature tile). Per zone the tenths-of-kelvin reading, else the
+/// whole-kelvin one (older builds have only that); readings outside -20..150 °C are sensor garbage.
+fn hottest_zone(tenths: &[(String, f64)], kelvin: &[(String, f64)]) -> Option<f64> {
+    let precise = |zone: &str| tenths.iter().any(|(z, t)| z == zone && *t > 0.0);
+    tenths
+        .iter()
+        .filter(|(_, t)| *t > 0.0)
+        .map(|(_, t)| t / 10.0)
+        .chain(kelvin.iter().filter(|(z, k)| *k > 0.0 && !precise(z)).map(|(_, k)| *k))
+        .map(|k| k - 273.15)
+        .filter(|c| (-20.0..150.0).contains(c))
+        .reduce(f64::max)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -455,6 +434,30 @@ static DOCK_HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 static THREAD: once_cell::sync::OnceCell<std::thread::Thread> = once_cell::sync::OnceCell::new();
 const VISIBLE_EVERY: Duration = Duration::from_secs(1);
 const HIDDEN_EVERY: Duration = Duration::from_secs(5);
+/// « Mode économie »: one sample every 2 s while the dock is shown.
+const ECO_EVERY: Duration = Duration::from_secs(2);
+
+/// Windows whose page shows live telemetry right now (`set_demand`). Nobody: the thread sleeps.
+static DEMAND: Lazy<Mutex<Vec<String>>> = Lazy::new(|| Mutex::new(Vec::new()));
+
+/// A window started or stopped showing telemetry (hardware tile, Quick Toggles, Windows menu,
+/// system monitor). With no window left the telemetry thread parks: no PDH, WMI or radio queries.
+pub fn set_demand(label: &str, wanted: bool) {
+    let wake = {
+        let mut demand = DEMAND.lock();
+        let was_idle = demand.is_empty();
+        demand.retain(|l| l != label);
+        if wanted {
+            demand.push(label.to_string());
+        }
+        was_idle && wanted
+    };
+    if wake {
+        if let Some(thread) = THREAD.get() {
+            thread.unpark();
+        }
+    }
+}
 
 /// One sample every 5 s instead of every second while the dock is away, and a fresh one the moment
 /// it comes back (the PDH GPU query, WMI and the radios are the costly parts of a sample).
@@ -475,12 +478,10 @@ pub fn start(app: AppHandle) {
             unsafe {
                 let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             }
-            let wmi = Wmi::connect();
             let mut cpu = CpuMeter { last: None };
             let mut net = NetMeter { last: None };
             let mut radios = RadioStatus::default();
             let mut connection: (&'static str, Option<String>) = ("disconnected", None);
-            let mut temp: Option<f64> = None;
             let mut disk_cache = (0.0, 0.0);
             let mut pdh: Option<Pdh> = None;
             let gpu = gpu_adapter();
@@ -491,7 +492,7 @@ pub fn start(app: AppHandle) {
                 if tick % 60 == 0 {
                     pdh = Pdh::open();
                 }
-                let (gpu_percent, vram_used, cores) = pdh.as_ref().map(Pdh::sample).unwrap_or_default();
+                let (gpu_percent, vram_used, cores, temp) = pdh.as_ref().map(Pdh::sample).unwrap_or_default();
                 *CORES.lock() = cores;
                 if tick % 5 == 0 {
                     let (wifi, bluetooth) = radio_states();
@@ -499,7 +500,6 @@ pub fn start(app: AppHandle) {
                 }
                 if tick % 2 == 0 {
                     connection = network_connection();
-                    temp = wmi.as_ref().and_then(|w| w.cpu_temperature());
                 }
                 if tick % 30 == 0 {
                     disk_cache = disk();
@@ -532,7 +532,11 @@ pub fn start(app: AppHandle) {
                 let _ = app.emit("telemetry:sample", &sample);
                 tick += 1;
                 let hidden = DOCK_HIDDEN.load(std::sync::atomic::Ordering::SeqCst);
-                std::thread::park_timeout(if hidden { HIDDEN_EVERY } else { VISIBLE_EVERY });
+                std::thread::park_timeout(if hidden { HIDDEN_EVERY } else if super::os::eco() { ECO_EVERY } else { VISIBLE_EVERY });
+                // No tile shows telemetry: sleep until one does (`set_demand` unparks).
+                while DEMAND.lock().is_empty() {
+                    std::thread::park();
+                }
             }
         })
         .expect("spawn telemetry thread");
@@ -556,6 +560,10 @@ struct Pdh {
     gpu: Option<PDH_HCOUNTER>,
     vram: Option<PDH_HCOUNTER>,
     cores: Option<PDH_HCOUNTER>,
+    /// Thermal zones in tenths of a kelvin / whole kelvins. Same data as the WMI perf class it replaces,
+    /// without a cross-process WmiPrvSE query every 2 s.
+    zone_tenths: Option<PDH_HCOUNTER>,
+    zone_kelvin: Option<PDH_HCOUNTER>,
 }
 
 impl Pdh {
@@ -573,6 +581,8 @@ impl Pdh {
                 gpu: add(w!("\\GPU Engine(*)\\Utilization Percentage")),
                 vram: add(w!("\\GPU Adapter Memory(*)\\Dedicated Usage")),
                 cores: add(w!("\\Processor(*)\\% Processor Time")),
+                zone_tenths: add(w!("\\Thermal Zone Information(*)\\High Precision Temperature")),
+                zone_kelvin: add(w!("\\Thermal Zone Information(*)\\Temperature")),
                 query,
             };
             let _ = PdhCollectQueryData(query);
@@ -580,15 +590,17 @@ impl Pdh {
         }
     }
 
-    /// (GPU %, dedicated VRAM bytes in use, per-core %).
-    fn sample(&self) -> (Option<f64>, Option<f64>, Vec<f64>) {
+    /// (GPU %, dedicated VRAM bytes in use, per-core %, hottest thermal zone °C).
+    fn sample(&self) -> (Option<f64>, Option<f64>, Vec<f64>, Option<f64>) {
         if unsafe { PdhCollectQueryData(self.query) } != 0 {
-            return (None, None, Vec::new());
+            return (None, None, Vec::new(), None);
         }
         let gpu = self.gpu.map(|c| pdh_array(c, PDH_FMT_DOUBLE)).filter(|v| !v.is_empty()).map(|v| gpu_busy(&v));
         let vram = self.vram.map(|c| pdh_array(c, FMT_DOUBLE_NOCAP)).and_then(|v| v.into_iter().map(|(_, b)| b).reduce(f64::max));
         let cores = self.cores.map(|c| per_core(pdh_array(c, PDH_FMT_DOUBLE))).unwrap_or_default();
-        (gpu, vram, cores)
+        let zones = |c: Option<PDH_HCOUNTER>| c.map(|c| pdh_array(c, FMT_DOUBLE_NOCAP)).unwrap_or_default();
+        let temp = hottest_zone(&zones(self.zone_tenths), &zones(self.zone_kelvin));
+        (gpu, vram, cores, temp)
     }
 }
 
@@ -641,7 +653,7 @@ fn per_core(instances: Vec<(String, f64)>) -> Vec<f64> {
 }
 
 /// Adapter with the most dedicated memory: (name, bytes). Software adapters skipped.
-fn gpu_adapter() -> Option<(String, f64)> {
+pub(crate) fn gpu_adapter() -> Option<(String, f64)> {
     unsafe {
         let factory: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
         let mut best: Option<(String, f64)> = None;
@@ -766,27 +778,32 @@ fn whole_cpu(per_core_sum: f64, cores: usize) -> f64 {
 /// Top CPU / Top RAM tiles: busiest apps over a 0.5 s window, and the biggest by memory.
 pub fn top_processes(top: usize) -> TopProcesses {
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let cpu = unsafe {
+    let (mut cpu, mut memory) = (Vec::new(), Vec::new());
+    unsafe {
         let mut query = PDH_HQUERY(std::ptr::null_mut());
-        let mut out = Vec::new();
         if PdhOpenQueryW(PCWSTR::null(), 0, &mut query) == 0 {
-            let mut counter = PDH_HCOUNTER(std::ptr::null_mut());
+            // Both counters in one query: the costly Process object is read once per collection.
+            let (mut busy, mut private) = (PDH_HCOUNTER(std::ptr::null_mut()), PDH_HCOUNTER(std::ptr::null_mut()));
+            let busy_ok = PdhAddEnglishCounterW(query, w!("\\Process(*)\\% Processor Time"), 0, &mut busy) == 0;
+            let private_ok = PdhAddEnglishCounterW(query, w!("\\Process(*)\\Working Set - Private"), 0, &mut private) == 0;
             // A rate counter: two samples half a second apart.
-            if PdhAddEnglishCounterW(query, w!("\\Process(*)\\% Processor Time"), 0, &mut counter) == 0 && PdhCollectQueryData(query) == 0 {
+            if PdhCollectQueryData(query) == 0 {
                 std::thread::sleep(Duration::from_millis(500));
                 if PdhCollectQueryData(query) == 0 {
-                    out = group_processes(pdh_array(counter, FMT_DOUBLE_NOCAP), top)
-                        .into_iter()
-                        .map(|p| ProcessCpu { name: p.name, percent: whole_cpu(p.bytes, cores), processes: p.processes })
-                        .collect();
+                    if busy_ok {
+                        cpu = group_processes(pdh_array(busy, FMT_DOUBLE_NOCAP), top)
+                            .into_iter()
+                            .map(|p| ProcessCpu { name: p.name, percent: whole_cpu(p.bytes, cores), processes: p.processes })
+                            .collect();
+                    }
+                    if private_ok {
+                        memory = group_processes(pdh_array(private, FMT_DOUBLE_NOCAP), top);
+                    }
                 }
             }
             let _ = PdhCloseQuery(query);
         }
-        out
-    };
-    let mut memory = top_memory();
-    memory.truncate(top);
+    }
     TopProcesses { cpu, memory }
 }
 
@@ -832,6 +849,44 @@ mod monitor_tests {
     fn processes_group_by_name_biggest_first() {
         let top = group_processes(vec![inst("chrome", 100.0), inst("code", 300.0), inst("chrome#1", 250.0), inst("_Total", 9e9), inst("Idle", 1.0)], 5);
         assert_eq!(top.iter().map(|p| (p.name.as_str(), p.bytes, p.processes)).collect::<Vec<_>>(), vec![("chrome", 350.0, 2), ("code", 300.0, 1)]);
+    }
+
+    #[test]
+    fn hottest_zone_takes_tenths_per_zone_then_whole_kelvins() {
+        // Zone A: tenths win (45.0 °C, not the coarse 44.85). Zone B has no tenths reading: 324 K = 50.85 °C.
+        let t = hottest_zone(&[inst("A", 3181.5), inst("B", 0.0)], &[inst("A", 318.0), inst("B", 324.0)]).unwrap();
+        assert!((t - 50.85).abs() < 1e-9);
+        assert!((hottest_zone(&[inst("A", 3181.5)], &[]).unwrap() - 45.0).abs() < 1e-9);
+        // 0 K and absurd readings are no reading.
+        assert_eq!(hottest_zone(&[inst("A", 0.0)], &[inst("A", 0.0), inst("B", 5000.0)]), None);
+    }
+
+    #[test]
+    fn an_unlisted_keyboard_is_refused() {
+        // Checked against the installed list before anything is posted.
+        assert_eq!(set_keyboard_layout(0x7777_7777), Err("this keyboard is not installed".to_string()));
+    }
+
+    /// Hand check of the keyboard list: `cargo test --lib live_keyboard_layouts -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn live_keyboard_layouts() {
+        let list = keyboard_layouts();
+        println!("{list:#?}");
+        assert!(!list.is_empty());
+        assert!(list.iter().filter(|l| l.active).count() <= 1);
+    }
+
+    /// Hand check of the real counters: `cargo test --lib live_pdh_sample -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn live_pdh_sample() {
+        let pdh = Pdh::open().expect("PDH query");
+        std::thread::sleep(Duration::from_secs(1));
+        let (gpu, vram, cores, temp) = pdh.sample();
+        println!("gpu {gpu:?} vram {vram:?} cores {} temp {temp:?}", cores.len());
+        println!("counters: gpu {} vram {} cores {} zone_tenths {} zone_kelvin {}", pdh.gpu.is_some(), pdh.vram.is_some(), pdh.cores.is_some(), pdh.zone_tenths.is_some(), pdh.zone_kelvin.is_some());
+        assert!(!cores.is_empty());
     }
 }
 

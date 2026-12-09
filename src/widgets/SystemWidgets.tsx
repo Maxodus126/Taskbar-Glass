@@ -11,6 +11,7 @@ import {
   BatteryLow,
   BatteryMedium,
   Bluetooth,
+  Check,
   Cpu,
   Gpu,
   HardDrive,
@@ -25,16 +26,17 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Popover, ProgressBar, Sparkline, WidgetCard, usageColor } from "../components/ui";
+import { BluetoothView, WifiView } from "../components/SystemMenu";
+import { Popover, ProgressBar, Sparkline, StableValue, WidgetCard, usageColor } from "../components/ui";
 import { useI18n, type Translate, type TranslationKey } from "../i18n";
 import { formatBytesPerSecond, formatGb, formatPercent } from "../lib/format";
-import { broadcast, errorMessage, ipc } from "../lib/ipc";
+import { errorMessage, ipc } from "../lib/ipc";
 import { patchSettings, usePolled, usePreview, useSettings, useTelemetry } from "../lib/hooks";
-import type { SystemDetails, TelemetrySample, TopProcesses, WidgetProps } from "../types/taskbarglass";
+import type { KeyboardLayoutEntry, SystemDetails, TelemetrySample, TopProcesses, WidgetProps } from "../types/taskbarglass";
 
 // ---------------------------------------------------------------- quick toggles
 
-function TogglePill(props: { icon: LucideIcon; label: string; on: boolean | null; busy: boolean; onClick: () => void; showLabel: boolean; title?: string }) {
+function TogglePill(props: { icon: LucideIcon; label: string; on: boolean | null; busy: boolean; onClick: () => void; showLabel: boolean; title?: string; expanded?: boolean }) {
   const { icon: Icon, label, on, busy, onClick, showLabel } = props;
   const { t } = useI18n();
   const unavailable = on === null;
@@ -44,6 +46,7 @@ function TogglePill(props: { icon: LucideIcon; label: string; on: boolean | null
       className="lb-icon-btn lb-focus flex h-full min-w-0 flex-1 flex-col gap-0.5 rounded-[10px]"
       title={title}
       aria-label={title}
+      aria-expanded={props.expanded}
       disabled={unavailable || busy}
       onClick={(e) => {
         e.stopPropagation();
@@ -69,52 +72,44 @@ export function useRadios() {
   const { t } = useI18n();
   const preview = usePreview();
   const [busy, setBusy] = useState<string | null>(null);
-  const [optimistic, setOptimistic] = useState<Record<string, boolean>>({});
-  const radios = telemetry[telemetry.length - 1]?.radios ?? { wifi: null, bluetooth: null, hotspot: null };
+  // Positions set by a click, held until a sample agrees: the backend re-reads radios only every 5th
+  // sample (10 s in eco mode), so a fixed 3 s hold bounced the switch back to the old state.
+  const [optimistic, setOptimistic] = useState<Partial<Record<RadioKey, { on: boolean; at: number }>>>({});
+  const last = telemetry[telemetry.length - 1];
+  const radios = last?.radios ?? { wifi: null, bluetooth: null, hotspot: null };
 
-  const state = (key: RadioKey) => (key in optimistic ? optimistic[key] : radios[key]);
-
-  // Clear the optimistic flag as soon as a matching telemetry sample arrives, so the pill does not
-  // visually snap back to the stale radio state when telemetry is slow (the timeout below remains a
-  // fallback for the case no echo ever comes).
-  useEffect(() => {
-    if (!Object.keys(optimistic).length) return;
+  const state = (key: RadioKey) => optimistic[key]?.on ?? radios[key];
+  const release = (keys: RadioKey[]) =>
     setOptimistic((o) => {
       const copy = { ...o };
-      let changed = false;
-      (Object.keys(copy) as RadioKey[]).forEach((key) => {
-        const echo = radios[key];
-        if (echo !== null && echo !== undefined) {
-          delete copy[key];
-          changed = true;
-        }
-      });
-      return changed ? copy : o;
+      keys.forEach((k) => delete copy[k]);
+      return copy;
     });
-  }, [telemetry, optimistic]);
+
+  // Telemetry is the source of truth again once it agrees, or after 15 s (Windows ignored the change).
+  useEffect(() => {
+    const settled = (Object.keys(optimistic) as RadioKey[]).filter((k) => radios[k] === optimistic[k]?.on || Date.now() - (optimistic[k]?.at ?? 0) > 15_000);
+    if (settled.length > 0) release(settled);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `radios` is derived from `last`
+  }, [last, optimistic]);
 
   const toggle = async (key: RadioKey) => {
     if (preview) return;
     const next = !state(key);
     setBusy(key);
-    setOptimistic((o) => ({ ...o, [key]: next }));
+    setOptimistic((o) => ({ ...o, [key]: { on: next, at: Date.now() } }));
     try {
       if (key === "hotspot") await ipc.setHotspot(next);
       else await ipc.setRadio(key, next);
     } catch (err) {
-      void broadcast("toast:push", { id: `toggle-${key}`, kind: "system", title: t("toggle.failed", { label: t(`toggle.${key}`) }), subtitle: errorMessage(err) });
+      release([key]);
+      void ipc.pushToast({ id: `toggle-${key}`, kind: "system", title: t("toggle.failed", { label: t(`toggle.${key}`) }), subtitle: errorMessage(err) });
     } finally {
       setBusy(null);
-      // Let the next telemetry sample become the source of truth again.
-      window.setTimeout(() => setOptimistic((o) => {
-        const copy = { ...o };
-        delete copy[key];
-        return copy;
-      }), 3000);
     }
   };
 
-  return { state, toggle, busy, last: telemetry[telemetry.length - 1] };
+  return { state, toggle, busy, last };
 }
 
 export function QuickTogglesWidget({ span }: WidgetProps) {
@@ -122,9 +117,24 @@ export function QuickTogglesWidget({ span }: WidgetProps) {
   const settings = useSettings();
   const preview = usePreview();
   const { state, toggle, busy, last } = useRadios();
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  // Left click on Wi-Fi / Bluetooth opens its list (radio switch in the header), like Windows' quick settings.
+  // `panel` outlives `open` so the list stays drawn while the flyout closes.
+  const [panel, setPanel] = useState<"wifi" | "bluetooth">("wifi");
+  const [open, setOpen] = useState(false);
+  const show = (kind: "wifi" | "bluetooth") => {
+    if (preview) return;
+    setOpen((o) => !(o && panel === kind));
+    setPanel(kind);
+  };
+  const openPage = (uri: string) => {
+    setOpen(false);
+    void ipc.openTarget(uri).catch(() => undefined);
+  };
+  const radio = (key: "wifi" | "bluetooth") => ({ on: state(key), busy: busy === key, onToggle: () => void toggle(key) });
 
   const showLabel = span === "3x1";
-  // Network pill: icon + tooltip follow the active connection; the click still toggles the Wi-Fi radio.
+  // Network pill: icon + tooltip follow the active connection; the click opens the Wi-Fi list.
   const networkType = last?.networkType ?? "wifi";
   const adapter = last?.networkAdapter ?? null;
   const network =
@@ -134,17 +144,19 @@ export function QuickTogglesWidget({ span }: WidgetProps) {
         ? { icon: WifiOff, label: t("toggle.wifi"), title: `${t("network.offline")} · ${state("wifi") ? t("toggle.on", { label: t("toggle.wifi") }) : t("toggle.off", { label: t("toggle.wifi") })}` }
         : { icon: Wifi, label: t("toggle.wifi"), title: adapter ? t("network.wifi", { name: adapter }) : undefined };
   return (
-    <WidgetCard span={span} padded={false} className="gap-1 p-1">
+    <>
+    <WidgetCard span={span} cardRef={cardRef} padded={false} className="gap-1 p-1">
       <TogglePill
         icon={network.icon}
         label={network.label}
         title={network.title}
         on={state("wifi")}
         busy={busy === "wifi"}
-        onClick={() => void toggle("wifi")}
+        onClick={() => show("wifi")}
         showLabel={showLabel}
+        expanded={open && panel === "wifi"}
       />
-      <TogglePill icon={Bluetooth} label={t("toggle.bluetooth")} on={state("bluetooth")} busy={busy === "bluetooth"} onClick={() => void toggle("bluetooth")} showLabel={showLabel} />
+      <TogglePill icon={Bluetooth} label={t("toggle.bluetooth")} on={state("bluetooth")} busy={busy === "bluetooth"} onClick={() => show("bluetooth")} showLabel={showLabel} expanded={open && panel === "bluetooth"} />
       <TogglePill icon={RadioTower} label={t("toggle.hotspot")} on={state("hotspot")} busy={busy === "hotspot"} onClick={() => void toggle("hotspot")} showLabel={showLabel} />
       <TogglePill
         icon={Moon}
@@ -155,6 +167,14 @@ export function QuickTogglesWidget({ span }: WidgetProps) {
         onClick={() => !preview && void patchSettings((s) => ({ ...s, doNotDisturb: !s.doNotDisturb }))}
       />
     </WidgetCard>
+    <Popover anchor={cardRef} open={open} onClose={() => setOpen(false)} width={320} testId="radio-flyout">
+      {panel === "wifi" ? (
+        <WifiView radioOn={state("wifi")} openPage={openPage} radio={radio("wifi")} />
+      ) : (
+        <BluetoothView radioOn={state("bluetooth")} openPage={openPage} radio={radio("bluetooth")} />
+      )}
+    </Popover>
+    </>
   );
 }
 
@@ -183,6 +203,9 @@ function networkStatus(s: TelemetrySample, t: Translate): { icon: LucideIcon; te
   return { icon: Wifi, text: name ? t("network.wifi", { name }) : t("toggle.wifi") };
 }
 
+/** The widest reading each 1x1 capsule can show, so its value slot never grows (see `StableValue`). */
+const WIDEST = { cpuPercent: 100, gpuPercent: 100, ramUsedGb: 88.8, cpuTempC: 100, netDownBps: 999.9 * 2 ** 20, netUpBps: 999.9 * 2 ** 20, batteryPercent: 100 } as TelemetrySample;
+
 const METRICS: Record<string, MetricSpec> = {
   cpu: { icon: Cpu, label: "metric.cpu", color: "var(--lb-accent)", value: (s) => s.cpuPercent, format: (s) => formatPercent(s.cpuPercent), max: () => 100 },
   ram: {
@@ -198,7 +221,7 @@ const METRICS: Record<string, MetricSpec> = {
     label: "metric.gpu",
     color: "var(--lb-green)",
     value: (s) => s.gpuPercent,
-    format: (s) => (s.gpuPercent === null ? "—" : formatPercent(s.gpuPercent)),
+    format: (s) => (s.gpuPercent === null ? "–" : formatPercent(s.gpuPercent)),
     max: () => 100,
   },
   temp: {
@@ -206,7 +229,7 @@ const METRICS: Record<string, MetricSpec> = {
     label: "metric.temp",
     color: "var(--lb-amber)",
     value: (s) => s.cpuTempC,
-    format: (s) => (s.cpuTempC === null ? "—" : `${Math.round(s.cpuTempC)}°C`),
+    format: (s) => (s.cpuTempC === null ? "–" : `${Math.round(s.cpuTempC)}°C`),
   },
   network: {
     icon: ArrowDown,
@@ -270,7 +293,7 @@ function MonitorBlock(props: { icon: LucideIcon; color: string; title: string; v
       <header className="mb-1.5 flex items-center gap-1.5">
         <Icon size={13} strokeWidth={2.4} style={{ color }} className="shrink-0" />
         <span className="truncate text-[11.5px] font-semibold">{title}</span>
-        <span className="ml-auto shrink-0 text-[11.5px] font-semibold tabular-nums">{value}</span>
+        <span className="ms-auto shrink-0 text-[11.5px] font-semibold tabular-nums">{value}</span>
       </header>
       {children}
     </section>
@@ -278,6 +301,34 @@ function MonitorBlock(props: { icon: LucideIcon; color: string; title: string; v
 }
 
 const CHART_W = 168;
+
+/** « Libérer la RAM »: trims other apps' working sets (not the foreground app); shows what was freed. */
+function ClearRamButton() {
+  const { t } = useI18n();
+  const [state, setState] = useState<"idle" | "busy" | number>("idle");
+  useEffect(() => {
+    if (typeof state !== "number") return;
+    const timer = window.setTimeout(() => setState("idle"), 4000);
+    return () => window.clearTimeout(timer);
+  }, [state]);
+  const run = () => {
+    setState("busy");
+    void ipc.clearRam().then((bytes) => setState(bytes), () => setState("idle"));
+  };
+  return (
+    <button
+      type="button"
+      data-testid="clear-ram"
+      disabled={state === "busy"}
+      onClick={run}
+      className="ms-auto shrink-0 rounded-[6px] px-2 py-0.5 text-[10.5px] font-semibold disabled:opacity-60"
+      style={{ background: "var(--lb-track)", color: "var(--lb-text)" }}
+      aria-live="polite"
+    >
+      {state === "busy" ? t("monitor.clearing") : typeof state === "number" ? t("monitor.cleared", { size: formatGb(state / GIB) }) : t("monitor.clearRam")}
+    </button>
+  );
+}
 
 /** « Moniteur système »: the last minute of telemetry plus a 2 s details snapshot. */
 function SystemMonitorPanel({ history, open }: { history: TelemetrySample[]; open: boolean }) {
@@ -307,7 +358,10 @@ function SystemMonitorPanel({ history, open }: { history: TelemetrySample[]; ope
         </MonitorBlock>
         <MonitorBlock icon={MemoryStick} color="var(--lb-purple)" title={t("metric.ram")} value={`${formatGb(last.ramUsedGb)} / ${formatGb(last.ramTotalGb)}`}>
           <Sparkline values={series((s) => s.ramUsedGb)} width={CHART_W} height={34} color="var(--lb-purple)" max={last.ramTotalGb} />
-          <div className="mt-1.5 text-[10.5px] tabular-nums lb-faint">{formatPercent(last.ramPercent)}</div>
+          <div className="mt-1.5 flex items-center gap-2 text-[10.5px] tabular-nums lb-faint">
+            <span>{formatPercent(last.ramPercent)}</span>
+            <ClearRamButton />
+          </div>
         </MonitorBlock>
         {last.gpuPercent !== null && (
           <MonitorBlock icon={Gpu} color="var(--lb-green)" title={details?.gpuName ?? t("metric.gpu")} value={formatPercent(last.gpuPercent)}>
@@ -344,7 +398,7 @@ function SystemMonitorPanel({ history, open }: { history: TelemetrySample[]; ope
                   <span className="h-[4px] min-w-0 flex-1 overflow-hidden rounded-full" style={{ background: "var(--lb-track)" }}>
                     <span className="block h-full rounded-full" style={{ width: `${(p.bytes / topMax) * 100}%`, background: "var(--lb-purple)" }} />
                   </span>
-                  <span className="w-[56px] shrink-0 text-right tabular-nums lb-muted">{formatGb(p.bytes / GIB)}</span>
+                  <span className="w-[56px] shrink-0 text-end tabular-nums lb-muted">{formatGb(p.bytes / GIB)}</span>
                 </li>
               ))}
             </ul>
@@ -418,19 +472,22 @@ function HardwareMetricWidget(props: WidgetProps & { metric: keyof typeof METRIC
 
   return (
     <>
-    <WidgetCard span={span} cardRef={cardRef} onClick={toggle} className={toggle ? "cursor-pointer" : ""} title={network ? `${label} · ${network.text}` : label}>
-      <div className="flex w-full min-w-0 items-center gap-2">
+    <WidgetCard span={span} cardRef={cardRef} onClick={toggle} className={toggle ? "cursor-pointer" : ""} title={network ? `${label} · ${network.text}` : label} fit="value">
+      <div className={`flex min-w-0 items-center gap-2 ${span === "1x1" ? "" : "w-full"}`}>
         <Icon size={16} className="shrink-0" style={{ color: last?.networkType === "disconnected" && network ? "var(--lb-red)" : spec.color }} />
         <div className="min-w-0 leading-tight">
-          <div className="truncate font-semibold tabular-nums">{last ? spec.format(last, t) : "—"}</div>
-          {metric !== "network" && (
+          <div className="truncate font-semibold tabular-nums">
+            {span === "1x1" ? <StableValue widest={spec.format(WIDEST, t)}>{last ? spec.format(last, t) : "–"}</StableValue> : last ? spec.format(last, t) : "–"}
+          </div>
+          {/* 1x1 capsules hug icon + value; the label stays in the tooltip. */}
+          {metric !== "network" && span !== "1x1" && (
             <div className="truncate lb-muted" style={{ fontSize: "var(--lb-small)" }}>
               {label}
             </div>
           )}
         </div>
         {span !== "1x1" && (
-          <div className="ml-auto shrink-0">
+          <div className="ms-auto shrink-0">
             <Sparkline values={values.slice(-40)} width={span === "3x1" ? 170 : 72} height={22} color={spec.color} max={max} />
           </div>
         )}
@@ -464,14 +521,29 @@ const SAMPLE_TOP: TopProcesses = {
   ],
 };
 
+/** Top CPU and Top RAM tiles share one sample: each costs two `\Process(*)` reads half a second apart. */
+let topShared: { at: number; sample: Promise<TopProcesses> } | null = null;
+function loadTop(): Promise<TopProcesses> {
+  const now = performance.now();
+  if (!topShared || now - topShared.at > 2000) topShared = { at: now, sample: ipc.topProcesses() };
+  return topShared.sample;
+}
+
+/** The flyout reads telemetry itself: a Top apps tile keeps the 1 Hz sampler running only while it is open. */
+function LiveMonitorPanel({ open }: { open: boolean }) {
+  const history = useTelemetry();
+  // History older than a minute is from before the sampler last parked: not « the last minute ».
+  const newest = history[history.length - 1]?.ts ?? 0;
+  return <SystemMonitorPanel history={history.filter((s) => s.ts > newest - 60_000)} open={open} />;
+}
+
 /** « Top processeur » / « Top mémoire »: the heaviest apps inline (2 on 2x1, 3 on 3x1); click = system monitor. */
 function TopAppsWidget({ span, kind }: WidgetProps & { kind: "cpu" | "ram" }) {
   const { t } = useI18n();
   const preview = usePreview();
   const [open, setOpen] = useState(false);
   const cardRef = useRef<HTMLDivElement | null>(null);
-  const history = useTelemetry();
-  const [live] = usePolled(ipc.topProcesses, 3000, !preview);
+  const [live] = usePolled(loadTop, 3000, !preview);
   const top = preview ? SAMPLE_TOP : live;
   const rows = (kind === "cpu" ? top?.cpu.map((p) => ({ name: p.name, value: formatPercent(p.percent) })) : top?.memory.map((p) => ({ name: p.name, value: formatGb(p.bytes / GIB) }))) ?? [];
   const shown = rows.slice(0, span === "3x1" ? 3 : 2);
@@ -496,7 +568,7 @@ function TopAppsWidget({ span, kind }: WidgetProps & { kind: "cpu" | "ram" }) {
             </div>
           )}
           {shown[2] && (
-            <div className="flex min-w-0 max-w-[40%] flex-col border-0 border-l border-solid pl-2 leading-tight lb-muted" style={{ borderColor: "rgb(255 255 255 / 0.12)", fontSize: "var(--lb-small)" }}>
+            <div className="flex min-w-0 max-w-[40%] flex-col border-0 border-l border-solid ps-2 leading-tight lb-muted" style={{ borderColor: "rgb(255 255 255 / 0.12)", fontSize: "var(--lb-small)" }}>
               <span className="truncate">{shown[2].name}</span>
               <span className="tabular-nums">{shown[2].value}</span>
             </div>
@@ -504,7 +576,7 @@ function TopAppsWidget({ span, kind }: WidgetProps & { kind: "cpu" | "ram" }) {
         </div>
       </WidgetCard>
       <Popover anchor={cardRef} open={open} onClose={() => setOpen(false)} width={400} testId="system-monitor-flyout">
-        <SystemMonitorPanel history={history} open={open} />
+        <LiveMonitorPanel open={open} />
       </Popover>
     </>
   );
@@ -513,21 +585,64 @@ function TopAppsWidget({ span, kind }: WidgetProps & { kind: "cpu" | "ram" }) {
 export const TopCpuWidget = (p: WidgetProps) => <TopAppsWidget {...p} kind="cpu" />;
 export const TopRamWidget = (p: WidgetProps) => <TopAppsWidget {...p} kind="ram" />;
 
+/** Click: the installed keyboards, the foreground app's one checked; a pick switches to it. Never a one-click cycle: a
+ *  stray click at the end of the bar switched the input language behind the user's back. */
 export function KeyboardLayoutWidget({ span }: WidgetProps) {
   const history = useTelemetry();
   const preview = usePreview();
   const { t } = useI18n();
-  const layout = history[history.length - 1]?.keyboardLayout ?? "—";
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const [open, setOpen] = useState(false);
+  const [layouts, setLayouts] = useState<KeyboardLayoutEntry[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const layout = history[history.length - 1]?.keyboardLayout ?? "–";
+  useEffect(() => {
+    if (!open) return;
+    setError(null);
+    ipc.keyboardLayouts().then(setLayouts).catch((e) => setError(errorMessage(e)));
+  }, [open]);
+  const pick = (l: KeyboardLayoutEntry) => {
+    if (l.active) return setOpen(false);
+    ipc
+      .setKeyboardLayout(l.hkl)
+      .then(() => setOpen(false))
+      .catch((e) => setError(errorMessage(e)));
+  };
   return (
-    <WidgetCard
-      span={span}
-      title={t("keyboard.title")}
-      onClick={() => !preview && void ipc.cycleKeyboardLayout().catch(() => undefined)}
-    >
-      <div className="flex w-full items-center justify-center gap-1.5">
-        <Keyboard size={15} className="lb-muted" />
-        <span className="font-semibold tracking-wide">{layout}</span>
-      </div>
-    </WidgetCard>
+    <>
+      <WidgetCard span={span} cardRef={cardRef} title={t("widget.keyboard.name")} onClick={() => !preview && setOpen((o) => !o)} className="cursor-pointer">
+        <div className="flex w-full items-center justify-center gap-1.5">
+          <Keyboard size={15} className="lb-muted" />
+          <span className="font-semibold tracking-wide">{layout}</span>
+        </div>
+      </WidgetCard>
+      <Popover anchor={cardRef} open={open} onClose={() => setOpen(false)} width={280} testId="keyboard-flyout">
+        <div className="mb-1 font-semibold">{t("widget.keyboard.name")}</div>
+        {error && <div className="mb-1 text-[11.5px]" style={{ color: "var(--lb-red)" }}>{error}</div>}
+        {!layouts ? (
+          <div className="px-1.5 py-4 text-center text-[12px] lb-muted">{t("common.loading")}</div>
+        ) : (
+          <div role="radiogroup" aria-label={t("widget.keyboard.name")}>
+            {layouts.map((l) => (
+              <button
+                key={l.hkl}
+                role="radio"
+                aria-checked={l.active}
+                data-testid="keyboard-layout"
+                className="lb-row lb-focus flex w-full items-center gap-2.5 rounded-lg border-none bg-transparent px-2 py-1.5 text-start"
+                style={{ color: "var(--lb-text)" }}
+                onClick={() => pick(l)}
+              >
+                <span className="w-8 shrink-0 text-[11px] font-semibold tracking-wide" style={{ color: l.active ? "var(--lb-accent)" : "var(--lb-muted)" }}>
+                  {l.code}
+                </span>
+                <span className="min-w-0 flex-1 truncate text-[12.5px] font-semibold">{l.name}</span>
+                {l.active && <Check size={15} strokeWidth={2.6} className="shrink-0" style={{ color: "var(--lb-accent)" }} />}
+              </button>
+            ))}
+          </div>
+        )}
+      </Popover>
+    </>
   );
 }

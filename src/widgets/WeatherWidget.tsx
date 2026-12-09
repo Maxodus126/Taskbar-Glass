@@ -59,7 +59,7 @@ function WeatherGlyph({ code, isDay = true, size }: { code: number | null; isDay
   return <Icon size={size} strokeWidth={2.2} className="shrink-0" style={{ color: sunny ? "oklch(86% 0.15 85)" : "rgb(255 255 255 / 0.92)", filter: "drop-shadow(0 1px 2px rgb(0 0 0 / 0.25))" }} />;
 }
 
-const deg = (v: number | null | undefined) => (v === null || v === undefined ? "—" : `${Math.round(v)}°`);
+const deg = (v: number | null | undefined) => (v === null || v === undefined ? "–" : `${Math.round(v)}°`);
 
 export function CitySearch({ onDone }: { onDone: () => void }) {
   const { t, lang } = useI18n();
@@ -105,7 +105,7 @@ export function CitySearch({ onDone }: { onDone: () => void }) {
       </label>
       {error && <div className="px-1 text-[11.5px]" style={{ color: "var(--lb-amber)" }}>{error}</div>}
       {places.map((p) => (
-        <button key={`${p.latitude},${p.longitude}`} className="lb-row lb-focus flex items-center gap-2 rounded-lg border-none bg-transparent px-2 py-1.5 text-left" onClick={() => pick(p)}>
+        <button key={`${p.latitude},${p.longitude}`} className="lb-row lb-focus flex items-center gap-2 rounded-lg border-none bg-transparent px-2 py-1.5 text-start" onClick={() => pick(p)}>
           <MapPin size={13} strokeWidth={2.4} className="shrink-0 lb-muted" />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[12.5px] font-semibold">{p.name}</span>
@@ -146,8 +146,8 @@ function Forecast({ d }: { d: WeatherData }) {
               <span className="w-[72px] shrink-0 truncate font-medium capitalize">{i === 0 ? t("common.today") : formatWeekdayShort(new Date(`${day.date}T12:00`))}</span>
               <WeatherGlyph code={day.code} size={16} />
               <span className="flex-1" />
-              <span className="w-[34px] text-right tabular-nums lb-muted">{deg(day.low)}</span>
-              <span className="w-[34px] text-right font-semibold tabular-nums">{deg(day.high)}</span>
+              <span className="w-[34px] text-end tabular-nums lb-muted">{deg(day.low)}</span>
+              <span className="w-[34px] text-end font-semibold tabular-nums">{deg(day.high)}</span>
             </div>
           ))}
         </div>
@@ -177,7 +177,7 @@ export function WeatherWidget({ span }: WidgetProps) {
         span={span}
         cardRef={ref}
         className="gap-2 text-white"
-        title={view.error ?? t("weather.title", { city: d.city, high: d.high ?? "—", low: d.low ?? "—" })}
+        title={view.error ?? t("weather.title", { city: d.city, high: d.high ?? "–", low: d.low ?? "–" })}
         onClick={() => !preview && setOpen((o) => !o)}
       >
         <div aria-hidden className="pointer-events-none absolute inset-0" style={{ background: sky, boxShadow: "inset 0 1px 0 rgb(255 255 255 / 0.35), inset 0 0 0 1px rgb(255 255 255 / 0.12)", borderRadius: "inherit" }} />

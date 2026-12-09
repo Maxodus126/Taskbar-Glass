@@ -21,8 +21,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Popover, WidgetCard } from "../components/ui";
 import { bus } from "../engine/EventBus";
 import { useI18n, type TranslationKey } from "../i18n";
-import { formatClock, formatDateTime, formatFullDate, formatMediumDate, formatNumericDate, formatTime, formatTimeSeconds } from "../lib/format";
-import { broadcast, errorMessage, ipc } from "../lib/ipc";
+import { clamp, formatClock, formatDateTime, formatFullDate, formatMediumDate, formatNumericDate, formatTime, formatTimeSeconds } from "../lib/format";
+import { errorMessage, ipc } from "../lib/ipc";
 import { useLocalState, useNow, useSettings } from "../lib/hooks";
 import type { Todo, WidgetProps } from "../types/taskbarglass";
 
@@ -41,15 +41,15 @@ export function PomodoroWidget({ span, instance, preview }: WidgetProps) {
   const { t } = useI18n();
   const focusMs = (settings?.pomodoroFocusMinutes ?? 25) * 60_000;
   const breakMs = (settings?.pomodoroBreakMinutes ?? 5) * 60_000;
-  const [state, setState] = useLocalState<PomodoroState>(`taskbarglass.pomodoro.${instance.instanceId}`, {
+  const [state, setState] = useLocalState<PomodoroState>(`winglass.pomodoro.${instance.instanceId}`, {
     phase: "focus",
     round: 1,
     running: false,
     endsAt: null,
     remainingMs: focusMs,
   });
-  // Essential while running: the deadline must be noticed even behind a fullscreen app.
-  const now = useNow(250, state.running);
+  // Frozen while stopped (nothing moves); essential while running: the deadline must be noticed even behind a fullscreen app.
+  const now = useNow(state.running ? 250 : 0, true);
   const remaining = state.running && state.endsAt ? Math.max(0, state.endsAt - now) : state.remainingMs;
 
   useEffect(() => {
@@ -60,7 +60,7 @@ export function PomodoroWidget({ span, instance, preview }: WidgetProps) {
     const duration = nextPhase === "focus" ? focusMs : breakMs;
     setState({ phase: nextPhase, round: nextRound, running: false, endsAt: null, remainingMs: duration });
     bus.emit("pomodoro:phase", { phase: nextPhase, round: nextRound });
-    void broadcast("toast:push", {
+    void ipc.pushToast({
       id: `pomodoro-${Date.now()}`,
       kind: "system",
       title: finishedFocus ? t("pomodoro.focusDone", { round: state.round }) : t("pomodoro.breakDone"),
@@ -76,7 +76,8 @@ export function PomodoroWidget({ span, instance, preview }: WidgetProps) {
   const reset = () => !preview && setState({ phase: "focus", round: 1, running: false, endsAt: null, remainingMs: focusMs });
 
   const total = state.phase === "focus" ? focusMs : breakMs;
-  const progress = 1 - remaining / total;
+  // Clamped: shortening the focus length in Settings mid-round left remaining > total (a negative, ignored width).
+  const progress = clamp(1 - remaining / total, 0, 1);
   const color = state.phase === "focus" ? "var(--lb-red)" : "var(--lb-green)";
 
   return (
@@ -112,12 +113,12 @@ export function PomodoroWidget({ span, instance, preview }: WidgetProps) {
 
 export function StopwatchWidget({ span, instance, preview }: WidgetProps) {
   const { t } = useI18n();
-  const [state, setState] = useLocalState(`taskbarglass.stopwatch.${instance.instanceId}`, {
+  const [state, setState] = useLocalState(`winglass.stopwatch.${instance.instanceId}`, {
     running: false,
     startedAt: 0,
     accumulatedMs: 0,
   });
-  const now = useNow(state.running ? 100 : 1000);
+  const now = useNow(state.running ? 100 : 0);
   const elapsed = state.accumulatedMs + (state.running ? now - state.startedAt : 0);
   const toggle = () => {
     if (preview) return;
@@ -151,7 +152,7 @@ export function StopwatchWidget({ span, instance, preview }: WidgetProps) {
 
 const SAMPLE_TODO_KEYS: TranslationKey[] = ["todos.sample1", "todos.sample2", "todos.sample3"];
 const SAMPLE_TODOS: Todo[] = [
-  { id: 1, listId: "", text: "Ship Taskbar Glass", done: false, position: 0, createdAt: 0 },
+  { id: 1, listId: "", text: "Ship Lucent", done: false, position: 0, createdAt: 0 },
   { id: 2, listId: "", text: "Reply to design feedback", done: false, position: 1, createdAt: 0 },
   { id: 3, listId: "", text: "Book flights", done: true, position: 2, createdAt: 0 },
 ];
@@ -170,7 +171,13 @@ export function TodosWidget({ span, instance, preview }: WidgetProps) {
     ipc.listTodos(list).then(setTodos).catch((e) => setError(errorMessage(e)));
   }, [list, preview]);
 
-  const run = (p: Promise<Todo[]>) => p.then(setTodos).catch((e) => setError(errorMessage(e)));
+  const run = (p: Promise<Todo[]>) =>
+    p
+      .then((next) => {
+        setTodos(next);
+        setError(null);
+      })
+      .catch((e) => setError(errorMessage(e)));
   const shown = preview ? SAMPLE_TODOS.map((todo, i) => ({ ...todo, text: t(SAMPLE_TODO_KEYS[i]) })) : todos;
   const pending = shown.filter((todo) => !todo.done);
   const first = pending[0];
@@ -184,7 +191,7 @@ export function TodosWidget({ span, instance, preview }: WidgetProps) {
             <div className="truncate font-semibold">{pending.length === 0 ? t("todos.allDone") : t("todos.count", { count: pending.length })}</div>
             {span !== "1x1" && first && (
               <button
-                className="flex max-w-full items-center gap-1 border-none bg-transparent p-0 text-left lb-muted"
+                className="flex max-w-full items-center gap-1 border-none bg-transparent p-0 text-start lb-muted"
                 style={{ fontSize: "var(--lb-small)" }}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -261,38 +268,30 @@ export function QuickNotesWidget({ span, instance, preview }: WidgetProps) {
   const [saved, setSaved] = useState(true);
   const ref = useRef<HTMLDivElement | null>(null);
   const timer = useRef<number | null>(null);
-  // Holds the newest typed text so an unmount can flush it even before the debounce fires.
-  const latest = useRef("");
+  // A save that lands after a newer keystroke must not read « saved ».
+  const edits = useRef(0);
 
   useEffect(() => {
     if (preview) return;
     ipc.getNote(id).then(setText).catch(() => undefined);
   }, [id, preview]);
 
-  // Flush any pending debounced edit when the widget unmounts (layout change / fullscreen /
-  // app exit) — otherwise the last keystrokes within the 400 ms debounce window are lost.
-  useEffect(() => {
-    return () => {
-      if (timer.current) {
-        window.clearTimeout(timer.current);
-        const v = latest.current;
-        if (v !== "") void ipc.saveNote(id, v);
-      }
-    };
-  }, [id]);
-
   const flush = useCallback(
     (value: string) => {
       if (timer.current) window.clearTimeout(timer.current);
       timer.current = null;
-      ipc.saveNote(id, value).then(() => setSaved(true)).catch(() => setSaved(false));
+      const at = edits.current;
+      ipc
+        .saveNote(id, value)
+        .then(() => at === edits.current && setSaved(true))
+        .catch(() => setSaved(false));
     },
     [id],
   );
 
   const onChange = (value: string) => {
+    edits.current += 1;
     setText(value);
-    latest.current = value;
     setSaved(false);
     if (timer.current) window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => flush(value), 400);
@@ -346,26 +345,9 @@ const DEFAULT_WORLD_CLOCKS = [
 ];
 
 function AnalogClock({ date, timeZone, size }: { date: Date; timeZone: string; size: number }) {
-  let h = 0;
-  let m = 0;
-  let valid = true;
-  try {
-    const parts = new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", minute: "numeric", hour12: false }).formatToParts(date);
-    h = Number(parts.find((p) => p.type === "hour")?.value ?? 0) % 24;
-    m = Number(parts.find((p) => p.type === "minute")?.value ?? 0);
-  } catch {
-    // Invalid IANA zone typed in Settings would otherwise throw in render and blank the whole
-    // dock window; render a muted placeholder instead (mirrors the text path's badZone fallback).
-    valid = false;
-  }
-  if (!valid) {
-    return (
-      <svg width={size} height={size} className="shrink-0" aria-label="Invalid time zone">
-        <circle cx={size / 2} cy={size / 2} r={size / 2 - 0.5} fill="#1C1C22" />
-        <text x={size / 2} y={size / 2 + 1} textAnchor="middle" dominantBaseline="middle" fontSize={size * 0.45} fill="#A7B0C0">?</text>
-      </svg>
-    );
-  }
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", minute: "numeric", hour12: false }).formatToParts(date);
+  const h = Number(parts.find((p) => p.type === "hour")?.value ?? 0) % 24;
+  const m = Number(parts.find((p) => p.type === "minute")?.value ?? 0);
   const night = h < 6 || h >= 19;
   const hourAngle = ((h % 12) + m / 60) * 30;
   const minuteAngle = m * 6;
@@ -387,20 +369,22 @@ function AnalogClock({ date, timeZone, size }: { date: Date; timeZone: string; s
 export function WorldClocksWidget({ span }: WidgetProps) {
   const settings = useSettings();
   const { t } = useI18n();
-  const now = new Date(useNow(15_000));
+  const now = new Date(useNow(60_000));
   const clocks = (settings?.worldClocks ?? DEFAULT_WORLD_CLOCKS).slice(0, span === "1x1" ? 1 : span === "2x1" ? 2 : 3);
   return (
     <WidgetCard span={span} className="justify-around gap-1">
       {clocks.map((c) => {
-        let time = "—";
+        let time: string;
+        let valid = true;
         try {
           time = formatTime(now, c.timeZone);
         } catch {
           time = t("worldClocks.badZone");
+          valid = false; // AnalogClock's Intl.DateTimeFormat would throw the same RangeError
         }
         return (
           <div key={`${c.label}-${c.timeZone}`} className="flex min-w-0 items-center gap-1.5">
-            <AnalogClock date={now} timeZone={c.timeZone} size={22} />
+            {valid && <AnalogClock date={now} timeZone={c.timeZone} size={22} />}
             <div className="min-w-0 leading-tight">
               <div className="font-semibold" style={{ fontSize: "var(--lb-small)" }}>{c.label}</div>
               <div className="truncate tabular-nums lb-muted" style={{ fontSize: "var(--lb-small)" }}>{time}</div>
@@ -455,15 +439,17 @@ export function ClockWidget({ span, instance, preview }: WidgetProps) {
   const { t } = useI18n(); // also re-renders on language change: the tile is formatted dates
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement | null>(null);
-  const [timer, setTimer] = useLocalState<QuickTimer>(`taskbarglass.clock.timer.${instance.instanceId}`, null);
-  // Essential while a countdown runs: its end must be noticed even behind a fullscreen app.
-  const nowMs = useNow(1000, timer?.kind === "countdown");
+  const [timer, setTimer] = useLocalState<QuickTimer>(`winglass.clock.timer.${instance.instanceId}`, null);
+  // The tile shows minutes: one aligned tick a minute. A countdown needs seconds and is essential: its end
+  // must be noticed even behind a fullscreen app.
+  const counting = timer?.kind === "countdown";
+  const nowMs = useNow(counting ? 1000 : 60_000, counting);
   const now = new Date(nowMs);
 
   useEffect(() => {
     if (timer?.kind !== "countdown" || nowMs < timer.endsAt || preview) return;
     setTimer(null);
-    void broadcast("toast:push", {
+    void ipc.pushToast({
       id: `clock-timer-${Date.now()}`,
       kind: "system",
       title: t("clock.timerDone", { minutes: timer.minutes }),

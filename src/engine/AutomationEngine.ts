@@ -6,7 +6,7 @@
 import { bus } from "./EventBus";
 import { startPrayerScheduler } from "./PrayerScheduler";
 import { getHub } from "./DataHub";
-import { broadcast, ipc } from "../lib/ipc";
+import { ipc } from "../lib/ipc";
 import { formatDayTime, formatMoney, formatPercent, formatRelativeDay, formatTime } from "../lib/format";
 import { getLang, t, translateDynamic } from "../i18n";
 import type {
@@ -20,9 +20,10 @@ import type {
   UpcomingEvent,
 } from "../types/taskbarglass";
 
-const FIRED_KEY = "taskbarglass.automation.fired.v1";
-const REVENUE_KEY = "taskbarglass.automation.revenue.v1";
-const BURN_KEY = "taskbarglass.automation.burn.v1";
+// Pre-rename localStorage keys, kept so alert history survives the Lucent rename.
+const FIRED_KEY = "winglass.automation.fired.v1";
+const REVENUE_KEY = "winglass.automation.revenue.v1";
+const BURN_KEY = "winglass.automation.burn.v1";
 
 type Fired = Record<string, number>;
 type BurnSample = { t: number; p: number; reset: string | null };
@@ -44,7 +45,7 @@ function save(key: string, value: unknown): void {
   }
 }
 
-export const RENEWAL_REVENUE_PROVIDERS: ProviderId[] = ["stripe", "polar", "dodo", "datafast"];
+export const RENEWAL_REVENUE_PROVIDERS: ProviderId[] = ["stripe", "polar", "dodo"];
 
 /** Warning level of an AI tier under the quota rule (also drives the tile highlight). */
 export function aiAlertLevel(percent: number, rule: AutomationSettings["aiLimitWarning"] | null | undefined): "warn" | "critical" | null {
@@ -99,7 +100,7 @@ class AutomationEngineImpl {
   private toast(spec: ToastSpec): void {
     bus.emit("toast:show", spec);
     if (getHub().settings?.doNotDisturb && spec.kind !== "system") return;
-    void broadcast("toast:push", spec);
+    void ipc.pushToast(spec);
   }
 
   // -------------------------------------------------------------- Rule 1: pre-meeting music pause

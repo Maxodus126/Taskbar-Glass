@@ -25,6 +25,10 @@ pub const PERIODIC_TRIM: Duration = Duration::from_secs(5 * 60);
 pub const STARTUP_TRIM_DELAY: Duration = Duration::from_secs(10);
 /// WebView2 needs a moment to tear a destroyed window's renderer down before trimming pays off.
 pub const WINDOW_CLOSE_TRIM_DELAY: Duration = Duration::from_millis(1500);
+/// A trim due while the dock is in use waits this long, at most `MAX_POSTPONE` times in a row
+/// (5 min: a stuck hold must never stop trimming for good).
+const BUSY_RETRY: Duration = Duration::from_secs(30);
+const MAX_POSTPONE: u32 = 10;
 
 static REQUESTS: OnceCell<Mutex<Sender<Duration>>> = OnceCell::new();
 
@@ -86,6 +90,34 @@ fn trim_child_working_sets() -> usize {
     trimmed
 }
 
+/// « Libérer la RAM »: trim every process this user may open, except the foreground app (a game
+/// would stutter while its pages fault back). Pages go to the standby list, so nothing is lost.
+/// Returns the physical memory freed in bytes.
+pub fn trim_all_working_sets() -> u64 {
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    let avail = || {
+        let mut m = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+        unsafe { GlobalMemoryStatusEx(&mut m) }.map(|_| m.ullAvailPhys).unwrap_or(0)
+    };
+    let before = avail();
+    let mut foreground = 0u32;
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut foreground)) };
+    for (pid, _) in process_table() {
+        if pid <= 4 || pid == foreground {
+            continue;
+        }
+        unsafe {
+            if let Ok(handle) = OpenProcess(PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+                let _ = EmptyWorkingSet(handle);
+                let _ = CloseHandle(handle);
+            }
+        }
+    }
+    trim_own_working_set();
+    avail().saturating_sub(before)
+}
+
 pub fn trim_now() {
     trim_own_working_set();
     trim_child_working_sets();
@@ -108,11 +140,21 @@ pub fn start() {
         .name("taskbarglass-memory".into())
         .spawn(move || {
             let mut due = Instant::now() + STARTUP_TRIM_DELAY;
+            let mut postponed = 0;
             loop {
                 let wait = due.saturating_duration_since(Instant::now());
                 match rx.recv_timeout(wait) {
                     Ok(delay) => due = due.min(Instant::now() + delay),
+                    // In use: the trimmed pages (GPU process included) would fault back in on the next
+                    // frames, a visible hitch in the magnification / flyout / genie. Retry a bit later.
+                    Err(RecvTimeoutError::Timeout)
+                        if postponed < MAX_POSTPONE && (super::window_manager::dock_in_use() || super::genie::busy()) =>
+                    {
+                        postponed += 1;
+                        due = Instant::now() + BUSY_RETRY;
+                    }
                     Err(RecvTimeoutError::Timeout) => {
+                        postponed = 0;
                         trim_now();
                         due = Instant::now() + PERIODIC_TRIM;
                     }

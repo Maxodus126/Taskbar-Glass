@@ -45,6 +45,84 @@ pub fn data_dir() -> PathBuf {
     base.join("taskbarglass")
 }
 
+/// Former names, newest first: (`%APPDATA%` folder = db file stem, WebView2 identifier).
+const LEGACY: [(&str, &str); 2] = [("wingloss", "com.wingloss.app"), ("winglass", "com.winglass.app")];
+
+/// The bundle identifier from tauri.conf.json: Tauri resolves the WebView2 user-data folder (and
+/// `app_local_data_dir`) under this name in `%LOCALAPPDATA%`. Keep in sync with tauri.conf.json.
+const IDENTIFIER: &str = "com.taskbarglass.app";
+
+/// The newest former name that left a data folder in `appdata`: WinGloss, then WinGlass.
+fn legacy_source(appdata: &std::path::Path) -> Option<(&'static str, &'static str)> {
+    LEGACY.into_iter().find(|(name, _)| appdata.join(name).is_dir())
+}
+
+/// WinGloss / WinGlass -> Taskbar Glass, on the first Taskbar Glass start: copies `%APPDATA%\wingloss` (else `%APPDATA%\winglass`:
+/// the db with settings, dock layout and pinned apps, image-frame and Start-button media, recipes, icon cache, taskbar
+/// state) to `%APPDATA%\taskbarglass`, and that same generation's WebView2 localStorage (widget state) to the new identifier's
+/// profile. Runs before anything creates either target; never overwrites them. The old folders stay as a backup.
+pub fn migrate_legacy_data() {
+    let Some(appdata) = std::env::var_os("APPDATA").map(PathBuf::from) else { return };
+    let Some((name, identifier)) = legacy_source(&appdata) else { return };
+    if let Err(err) = migrate_dir(&appdata.join(name), &data_dir()) {
+        eprintln!("[taskbarglass] could not copy the {name} data: {err}");
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+        let storage: PathBuf = ["EBWebView", "Default", "Local Storage"].iter().collect();
+        // Target the WebView2 profile we actually read: Tauri resolves the webview data directory to
+        // `%LOCALAPPDATA%<identifier>` (app_local_data_dir, see manager/webview.rs) — not the legacy
+        // `com.ayoubyone.taskbarglass` folder, which Tauri never reads.
+        if let Err(err) = migrate_dir(&local.join(identifier).join(&storage), &local.join(IDENTIFIER).join(&storage)) {
+            eprintln!("[taskbarglass] could not copy the {name} localStorage: {err}");
+        }
+    }
+}
+
+/// Copies `old` to `new` when `new` does not exist yet, renaming `wingloss.db` / `winglass.db` (and their WAL) to
+/// `taskbarglass.db`. The copy lands in a sibling folder first, so an interrupted run is redone rather than leaving half the data.
+fn migrate_dir(old: &std::path::Path, new: &std::path::Path) -> std::io::Result<bool> {
+    if new.exists() || !old.is_dir() {
+        return Ok(false);
+    }
+    let partial = new.with_extension("migrating");
+    let _ = std::fs::remove_dir_all(&partial);
+    copy_tree(old, &partial)?;
+    for (stem, _) in LEGACY {
+        for suffix in ["", "-wal", "-shm"] {
+            let (db, target) = (partial.join(format!("{stem}.db{suffix}")), partial.join(format!("taskbarglass.db{suffix}")));
+            if db.exists() && !target.exists() {
+                std::fs::rename(db, target)?;
+            }
+        }
+    }
+    // Windows refuses to rename a folder while anything holds a file in it, typically the antivirus scanning the
+    // fresh copy (seen live: "Access denied"). Retry for a few seconds, then copy into place rather than start empty.
+    for _ in 0..20 {
+        match std::fs::rename(&partial, new) {
+            Ok(()) => return Ok(true),
+            Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => std::thread::sleep(std::time::Duration::from_millis(250)),
+            Err(err) => return Err(err),
+        }
+    }
+    copy_tree(&partial, new)?;
+    let _ = std::fs::remove_dir_all(&partial);
+    Ok(true)
+}
+
+fn copy_tree(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_tree(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
 const SCHEMA: &str = r#"
 PRAGMA journal_mode = WAL;
 PRAGMA synchronous = NORMAL;
@@ -82,6 +160,46 @@ CREATE TABLE IF NOT EXISTS secrets (
 );
 "#;
 
+/// Copies every row a table scan can read into a fresh file, then swaps it in; the damaged file stays beside it as
+/// `taskbarglass.db.damaged-<time>`. Rows only the broken index still knew are lost (they were unreadable anyway).
+// shortcut: a table whose scan itself fails midway is skipped whole; copy row by row if that is ever seen.
+fn rebuild(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+    let fresh = path.with_extension("db.rebuild");
+    let _ = std::fs::remove_file(&fresh);
+    {
+        let conn = Connection::open(&fresh)?;
+        conn.execute_batch(SCHEMA)?;
+        conn.execute("ATTACH ?1 AS old", params![path.to_string_lossy()])?;
+        // `WHERE` turns off SQLite's bulk-copy shortcut, which would copy the broken index pages along.
+        for table in ["kv", "notes", "todos", "screen_time", "secrets"] {
+            if let Err(err) = conn.execute(&format!("INSERT OR IGNORE INTO main.{table} SELECT * FROM old.{table} NOT INDEXED WHERE true"), []) {
+                eprintln!("[taskbarglass] {table} could not be recovered: {err}");
+            }
+        }
+        conn.execute_batch("DETACH old")?;
+    }
+    let with = |p: &std::path::Path, suffix: &str| {
+        let mut s = p.as_os_str().to_owned();
+        s.push(suffix);
+        PathBuf::from(s)
+    };
+    let damaged = with(path, &format!(".damaged-{}", now_ts()));
+    // The old WAL must leave with its db: replayed onto the fresh file it would corrupt it again.
+    for suffix in ["-wal", "-shm"] {
+        if with(path, suffix).exists() {
+            std::fs::rename(with(path, suffix), with(&damaged, suffix))?;
+        }
+    }
+    if let Err(err) = std::fs::rename(path, &damaged) {
+        for suffix in ["-wal", "-shm"] {
+            let _ = std::fs::rename(with(&damaged, suffix), with(path, suffix));
+        }
+        return Err(err.into());
+    }
+    std::fs::rename(&fresh, path)?;
+    Ok(())
+}
+
 fn now_ts() -> i64 {
     chrono::Utc::now().timestamp()
 }
@@ -90,7 +208,21 @@ impl Db {
     pub fn open() -> rusqlite::Result<Db> {
         let dir = data_dir();
         let _ = std::fs::create_dir_all(&dir);
-        let conn = Connection::open(dir.join("taskbarglass.db"))?;
+        Self::open_file(&dir.join("taskbarglass.db"))
+    }
+
+    /// A damaged file (seen live: a WinGlass db whose kv tree was out of order) could not be read or written by key,
+    /// so settings silently never loaded nor saved. It is rebuilt from every row a table scan still reads.
+    fn open_file(path: &std::path::Path) -> rusqlite::Result<Db> {
+        let mut conn = Connection::open(path)?;
+        let healthy = conn.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0)).is_ok_and(|s| s == "ok");
+        if !healthy {
+            drop(conn);
+            if let Err(err) = rebuild(path) {
+                eprintln!("[taskbarglass] could not rebuild the damaged database: {err}");
+            }
+            conn = Connection::open(path)?;
+        }
         conn.execute_batch(SCHEMA)?;
         Ok(Db { conn: Mutex::new(conn) })
     }
@@ -280,5 +412,81 @@ impl Db {
         let mut stmt = conn.prepare("SELECT name FROM secrets ORDER BY name")?;
         let rows = stmt.query_map([], |r| r.get(0))?;
         rows.collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Db, legacy_source, migrate_dir};
+
+    #[test]
+    fn a_damaged_db_is_rebuilt_and_keeps_its_readable_rows() {
+        let root = std::env::temp_dir().join(format!("taskbarglass-damaged-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("taskbarglass.db");
+        {
+            let db = Db::open_file(&path).unwrap();
+            db.kv_set("settings", "{\"theme\":\"black\"}").unwrap();
+            db.kv_set("layout", "[]").unwrap();
+            // Damage it: the kv key index now points at the notes index (empty), like the user's file.
+            let conn = db.conn.lock();
+            let notes_root: i64 = conn.query_row("SELECT rootpage FROM sqlite_master WHERE name = 'sqlite_autoindex_notes_1'", [], |r| r.get(0)).unwrap();
+            conn.execute_batch(&format!("PRAGMA writable_schema = ON; UPDATE sqlite_master SET rootpage = {notes_root} WHERE name = 'sqlite_autoindex_kv_1'; PRAGMA writable_schema = OFF;")).unwrap();
+        }
+        let raw = rusqlite::Connection::open(&path).unwrap();
+        assert!(raw.query_row("SELECT value FROM kv WHERE key = 'settings'", [], |r| r.get::<_, String>(0)).is_err(), "damaged: the key lookup misses");
+        drop(raw);
+        // Next start: quick_check fails, the file is rebuilt, the rows read and write by key again.
+        let db = Db::open_file(&path).unwrap();
+        assert_eq!(db.kv_get("settings").as_deref(), Some("{\"theme\":\"black\"}"));
+        db.kv_set("settings", "{}").unwrap();
+        assert_eq!(db.kv_get("layout").as_deref(), Some("[]"));
+        assert!(std::fs::read_dir(&root).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().starts_with("taskbarglass.db.damaged-")));
+        drop(db);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_winglass_folder_is_copied_once_with_the_db_renamed() {
+        let root = std::env::temp_dir().join(format!("taskbarglass-migrate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (old, new) = (root.join("winglass"), root.join("taskbarglass"));
+        std::fs::create_dir_all(old.join("widget_media")).unwrap();
+        std::fs::write(old.join("winglass.db"), "db").unwrap();
+        std::fs::write(old.join("winglass.db-wal"), "wal").unwrap();
+        std::fs::write(old.join("widget_media").join("frame-1.gif"), "gif").unwrap();
+
+        assert!(migrate_dir(&old, &new).unwrap());
+        assert_eq!(std::fs::read_to_string(new.join("taskbarglass.db")).unwrap(), "db");
+        assert_eq!(std::fs::read_to_string(new.join("taskbarglass.db-wal")).unwrap(), "wal");
+        assert_eq!(std::fs::read_to_string(new.join("widget_media").join("frame-1.gif")).unwrap(), "gif");
+        assert!(old.join("winglass.db").exists(), "the old folder stays as a backup");
+        assert!(!root.join("taskbarglass.migrating").exists());
+
+        // Once Taskbar Glass has its own folder, the old one is never copied over it again.
+        std::fs::write(old.join("winglass.db"), "newer").unwrap();
+        assert!(!migrate_dir(&old, &new).unwrap());
+        assert_eq!(std::fs::read_to_string(new.join("taskbarglass.db")).unwrap(), "db");
+        // Nothing to migrate on a fresh install.
+        assert!(!migrate_dir(&root.join("missing"), &root.join("fresh")).unwrap());
+        assert!(!root.join("fresh").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn wingloss_data_wins_over_winglass_and_its_db_is_renamed() {
+        let root = std::env::temp_dir().join(format!("taskbarglass-legacy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(legacy_source(&root), None);
+        std::fs::create_dir_all(root.join("winglass")).unwrap();
+        assert_eq!(legacy_source(&root), Some(("winglass", "com.winglass.app")));
+        std::fs::create_dir_all(root.join("wingloss")).unwrap();
+        assert_eq!(legacy_source(&root), Some(("wingloss", "com.wingloss.app")));
+
+        std::fs::write(root.join("wingloss").join("wingloss.db"), "db").unwrap();
+        assert!(migrate_dir(&root.join("wingloss"), &root.join("taskbarglass")).unwrap());
+        assert_eq!(std::fs::read_to_string(root.join("taskbarglass").join("taskbarglass.db")).unwrap(), "db");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

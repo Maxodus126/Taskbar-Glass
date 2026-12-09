@@ -258,8 +258,19 @@ pub fn restore_for_exit() {
     restore();
 }
 
+/// Taskbarglass is exiting: nothing may hide the taskbar or reserve screen space again.
+pub fn quitting() -> bool {
+    QUITTING.load(Ordering::SeqCst)
+}
+
+/// The exit was called off (an update whose installer never started): `apply` works again.
+pub fn cancel_quit() {
+    QUITTING.store(false, Ordering::SeqCst);
+}
+
 /// Unconditional, idempotent restoration of the native taskbar.
 pub fn restore() {
+    super::appbar::release_all();
     show_all();
     if MODIFIED.swap(false, Ordering::SeqCst) {
         let original = ORIGINAL_STATE.load(Ordering::SeqCst);

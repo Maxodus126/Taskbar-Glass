@@ -1,9 +1,10 @@
 // Window-local reactive store fed by backend events, bridged onto the EventBus.
 
 import { useSyncExternalStore } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { bus } from "./EventBus";
-import { ipc, subscribe } from "../lib/ipc";
-import { startTimeFormatted } from "../lib/format";
+import { ipc, isExtraDock, subscribe } from "../lib/ipc";
+import { setTimeFormat, startTimeFormatted } from "../lib/format";
 import { normalizeLang, setActiveLang } from "../i18n";
 import type {
   AiUsageData,
@@ -69,7 +70,10 @@ export function getHub(): HubState {
 
 export function setHub(patch: Partial<HubState>): void {
   // Formatters and non-React code follow the language as soon as settings arrive.
-  if (patch.settings) setActiveLang(normalizeLang(patch.settings.language));
+  if (patch.settings) {
+    setTimeFormat(patch.settings.timeFormat);
+    setActiveLang(normalizeLang(patch.settings.language));
+  }
   state = { ...state, ...patch };
   for (const l of Array.from(listeners)) l();
 }
@@ -146,7 +150,9 @@ export function startHub(options: { calendarTicks?: boolean } = {}): () => void 
     }),
   );
   cleanups.push(
-    subscribe("media:state", (media) => {
+    subscribe("media:state", ({ coverKept, ...incoming }) => {
+      // The backend leaves an unchanged cover out of the event: keep the one already here.
+      const media = coverKept ? { ...incoming, thumbnail: state.media.thumbnail } : incoming;
       setHub({ media });
       bus.emit("media:state", media);
     }),
@@ -159,7 +165,7 @@ export function startHub(options: { calendarTicks?: boolean } = {}): () => void 
   );
   cleanups.push(subscribe("dock:layout", (dockLayout) => setHub({ dockLayout, position: dockLayout.position })));
   // `fullscreen` in the hub means "dock slid away": a fullscreen app, or auto-hide (dock window only).
-  const isDock = new URLSearchParams(window.location.search).get("window") === "dock";
+  const isDock = new URLSearchParams(window.location.search).get("window") === "dock" && !isExtraDock;
   let fullscreenApp = false;
   let autoHidden = false;
   const applyHidden = () => {
@@ -171,6 +177,8 @@ export function startHub(options: { calendarTicks?: boolean } = {}): () => void 
   };
   cleanups.push(
     subscribe("dock:fullscreen", (v) => {
+      // An extra dock is hidden by the backend for a fullscreen app on its own screen only.
+      if (isExtraDock) return;
       fullscreenApp = v;
       applyHidden();
     }),
@@ -181,6 +189,16 @@ export function startHub(options: { calendarTicks?: boolean } = {}): () => void 
       applyHidden();
     }),
   );
+  if (isExtraDock) {
+    const label = getCurrentWindow().label;
+    cleanups.push(
+      subscribe("dock:autohide-extra", ([l, v]) => {
+        if (l !== label) return;
+        fullscreenApp = v;
+        applyHidden();
+      }),
+    );
+  }
 
   if (options.calendarTicks) {
     const timer = window.setInterval(emitCalendarTick, 5000);

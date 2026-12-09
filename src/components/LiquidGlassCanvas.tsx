@@ -1,7 +1,7 @@
 // WebGL2 liquid glass: the live desktop behind the dock seen through a curved, refracting capsule.
 //
 // Pipeline (renders only when a new backdrop frame arrives, the canvas resizes, the optics change,
-// the cursor moves over the dock or the adaptive luminance is still easing — never on an idle rAF
+// the cursor moves over the dock or the adaptive luminance is still easing, never on an idle rAF
 // loop, so a static desktop costs zero GPU work):
 //   upload  glass://capture BGRA  ->  source texture (swizzled to RGB in the first pass)
 //           The live capture includes a 64px margin around the pill (X-Inner says where the pill
@@ -12,7 +12,7 @@
 //           diamonds). The deepest pyramid level is read back (a few dozen texels) for the mean
 //           luminance behind the pill, eased over ~300ms.
 //   pass 2  composite, all from one deformed SDF `d` so rim, bevel, glint and shadow stay cohesive:
-//             · curved meniscus: an 18px convex bevel, height h = sqrt(1 − (1 − s)²); UVs bend
+//             · curved meniscus: a 26px convex bevel, height h = sqrt(1 − (1 − s)²); UVs bend
 //               inward along −∇d by (1 − h)^1.85 · refraction, so desktop lines bow and wrap round
 //               the capsule edge while the flat centre stays undistorted. The rim looks through the
 //               barely blurred first pyramid level (clear glass), the flat through the frost.
@@ -23,16 +23,17 @@
 //               screen-edge rim swells a little when the cursor rides it; the ends stretch ~3px
 //             · dual-layer Fresnel: crisp 1px outer edge reflection + soft top-lip bevel light,
 //               a glossy top sheen, a bottom inner reflection, and a specular glint gliding along
-//               the warped rim with the cursor — all tinted by the dock's live ambient colour
+//               the warped rim with the cursor, all tinted by the dock's live ambient colour
 //               (Ambiance Musique), eased like the CSS bar glow, plus a tinted glow in the meniscus
 //             · vibrancy ×1.32 (luminance preserving), adaptive veil from the scene luminance,
 //               soft inner shadow, anti-aliased mask, drop shadow from the same SDF.
-//               Hover only re-runs this composite pass — the blur stays cached.
+//               Hover only re-runs this composite pass; the blur stays cached.
 
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { brightDiffusion, type FrostPreset } from "../engine/ThemeEngine";
-import { subscribe } from "../lib/ipc";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { isExtraDock, subscribe } from "../lib/ipc";
 import { MAG_HEADROOM, getGlassHover, onGlassHover } from "../lib/magnify";
 
 /** Transparent CSS px around the pill inside the canvas: bulge, stretch and drop shadow room. */
@@ -121,6 +122,8 @@ uniform vec4 u_inner;         // pill rect inside the captured frame: xy = offse
 uniform float u_refract;      // inward rim displacement, device px
 uniform float u_clarity;      // 0..1, sharp desktop share at the rim
 uniform float u_rim;          // specular strength
+uniform float u_pure;         // 1 = flat body in u_body (Pure OLED Black, the matte app-icon themes)
+uniform vec3 u_body;          // the solid theme's surface colour (black when not solid)
 uniform float u_vibrancy;     // saturation boost
 uniform float u_lum;          // eased mean luminance behind the pill, 0..1
 uniform float u_hoverActive;  // 0..1 envelope
@@ -198,8 +201,8 @@ void main() {
   float prox = u_hoverActive * exp(-0.5 * dxc * dxc / (sigma() * sigma()));
   vec2 puv = (p + hp) / pill_size;
 
-  // Curved meniscus: glass height rises from 0 at the rim to 1 on the flat, 18px in.
-  float s = clamp(-d / (18.0 * u_dpr), 0.0, 1.0);
+  // Curved meniscus: glass height rises from 0 at the rim to 1 on the flat, 26px in.
+  float s = clamp(-d / (26.0 * u_dpr), 0.0, 1.0);
   float h = sqrt(max(0.0, 1.0 - (1.0 - s) * (1.0 - s)));
   float rimF = 1.0 - h;
   float bend = pow(rimF, 1.85);
@@ -265,7 +268,8 @@ void main() {
   // Definition line just inside the white rim, only over bright desktops: a white window would
   // otherwise swallow the bright edge and the pill would lose its outline.
   float defLine = smoothstep(-2.4 * u_dpr, -1.6 * u_dpr, d) * (1.0 - smoothstep(-1.2 * u_dpr, -0.8 * u_dpr, d));
-  col *= 1.0 - defLine * 0.2 * smoothstep(0.45, 0.95, u_lum);
+  // A rim switched off (« Contour » off) takes this line with it.
+  col *= 1.0 - defLine * 0.2 * smoothstep(0.45, 0.95, u_lum) * step(0.001, u_rim);
   // Layer 2: thick-glass top lip lit from above, fading smoothly down the sides.
   col = mix(col, hl, pow(rimF, 1.3) * top * (1.0 - fresnel) * 0.34 * u_rim);
   // Polished-crystal sheen over the upper glass, and light bouncing back up the bottom lip.
@@ -292,6 +296,7 @@ void main() {
   col = mix(col, u_amb[1], ambLayer(puv, 0.52, 0.30) * u_ambientMix);
   col = mix(col, u_amb[0], ambLayer(puv, 0.10, 0.40) * u_ambientMix);
 
+  col = mix(col, u_body, u_pure);
   float alpha = 1.0 - smoothstep(-0.75 * u_dpr, 0.75 * u_dpr, d);
   // Drop shadow cast by the same deformed capsule (light from above), premultiplied black.
   // Two layers like a real object on a surface: a tight contact shadow for separation and a wide,
@@ -360,6 +365,8 @@ function makeTarget(gl: WebGL2RenderingContext, w: number, h: number): Target {
 }
 
 class GlassRenderer {
+  /** « Effet de bulle »: 0 keeps the capsule rigid under the cursor (no droplet, lens or glint). */
+  bulge = 1;
   private gl: WebGL2RenderingContext;
   private down: WebGLProgram;
   private up: WebGLProgram;
@@ -371,6 +378,8 @@ class GlassRenderer {
   private srcH = 0;
   /** Pill rect inside the source frame, in source pixels (top-left origin). */
   private inner: [number, number, number, number] = [0, 0, 0, 0];
+  /** What `pure` paints: the solid surface colour, 0..1 sRGB, exact (no vibrancy, veil or rim on top). */
+  body: [number, number, number] = [0, 0, 0];
   /** `levels` downsample targets, `levels - 1` upsample targets, then two half-res Gaussian targets. */
   private chain: Target[] = [];
   private chainKey = "";
@@ -488,11 +497,13 @@ class GlassRenderer {
     for (let i = 0; i < levels; i++) {
       const target = this.chain[i];
       this.pass(this.down, input, inW, inH, target, frost.offset, i === 0);
+      // Luminance from a level every preset has (levels >= 2): read from the deepest one, it followed the
+      // blur that `brightDiffusion` picks from it, and the bar looped between clear and frosted over apps.
+      if (i === 1) this.measureLuminance(target);
       input = target.tex;
       inW = target.w;
       inH = target.h;
     }
-    this.measureLuminance(this.chain[levels - 1]);
     // …and back up to half resolution.
     const pyramid = 2 * levels - 1;
     for (let i = levels; i < pyramid; i++) {
@@ -523,7 +534,7 @@ class GlassRenderer {
     return input;
   }
 
-  /** Mean luminance of the pill area from the deepest (tiny) pyramid level: one small readback per new frame. */
+  /** Mean luminance of the pill area from the second (quarter-size) pyramid level: one small readback per new frame. */
   private measureLuminance(t: Target): void {
     const gl = this.gl;
     const size = t.w * t.h * 4;
@@ -583,9 +594,11 @@ class GlassRenderer {
     gl.uniform1f(u("u_refract"), frost.refraction * dpr);
     gl.uniform1f(u("u_clarity"), frost.clarity);
     gl.uniform1f(u("u_rim"), frost.rim);
+    gl.uniform1f(u("u_pure"), frost.pure ?? 0);
+    gl.uniform3f(u("u_body"), ...this.body);
     gl.uniform1f(u("u_vibrancy"), frost.vibrancy);
     gl.uniform1f(u("u_lum"), Math.max(0, lum));
-    gl.uniform1f(u("u_hoverActive"), hover.active);
+    gl.uniform1f(u("u_hoverActive"), hover.active * this.bulge);
     gl.uniform1f(u("u_hoverX"), (hover.x + PAD) * dpr);
     gl.uniform1f(u("u_hoverY"), hover.y);
     gl.uniform1f(u("u_hoverVel"), hover.vel);
@@ -625,8 +638,10 @@ class GlassRenderer {
 }
 
 const CAPTURE_URL = convertFileSrc("capture", "glass");
+/** Extra docks (`dock-1`…) read their own screen's capture. */
+const CAPTURE_DOCK = isExtraDock ? `&dock=${encodeURIComponent(getCurrentWindow().label)}` : "";
 
-/** `X-Inner: x,y,w,h` — the pill inside the frame; the whole frame when absent or malformed. */
+/** `X-Inner: x,y,w,h`, the pill inside the frame; the whole frame when absent or malformed. */
 function parseInner(header: string | null, width: number, height: number): [number, number, number, number] {
   const parts = (header ?? "").split(",").map(Number);
   const [x, y, w, h] = parts;
@@ -684,14 +699,29 @@ function cssRgb(css: string): [number, number, number] {
 
 /**
  * Renders behind the dock pill. `onActiveChange(true)` once the first desktop frame has been
- * drawn — until then (or if capture is unavailable) the dock shows its CSS fallback surface.
+ * drawn; until then (or if capture is unavailable) the dock shows its CSS fallback surface.
  * The eased luminance is mirrored on the pill as `--lb-glass-lum` / `data-glass-bright` so the
  * foreground can add contrast shadows over bright desktops. `ambient` is the dock's live palette
  * (Ambiance Musique, up to 3 colours), or empty for neutral white highlights. `tintFill` (0..1) also
  * fills the whole body with that palette: 1 for a chosen glass tint, 0 for the softer music glow.
  */
-export function LiquidGlassCanvas(props: { radius: number; frost: FrostPreset; ambient: string[]; tintFill?: number; onActiveChange: (active: boolean) => void }) {
-  const { radius, frost, ambient, onActiveChange } = props;
+export function LiquidGlassCanvas(props: {
+  radius: number;
+  frost: FrostPreset;
+  ambient: string[];
+  tintFill?: number;
+  /** « Effet de bulle » (default on). */
+  bulge?: boolean;
+  /** Solid themes (Pure OLED, Frost White, Obsidian): a flat colour replaces the desktop capture. */
+  solid?: string;
+  onActiveChange: (active: boolean) => void;
+}) {
+  const { radius, frost, ambient, onActiveChange, solid } = props;
+  const bulgeRef = useRef(props.bulge ?? true);
+  bulgeRef.current = props.bulge ?? true;
+  const solidRef = useRef(solid);
+  solidRef.current = solid;
+  const rendererRef = useRef<GlassRenderer | null>(null);
   const tintFill = props.tintFill ?? 0;
   const ambientRef = useRef<number[] | null>(null);
   const tintRef = useRef(tintFill);
@@ -704,6 +734,8 @@ export function LiquidGlassCanvas(props: { radius: number; frost: FrostPreset; a
   const activeCb = useRef(onActiveChange);
   activeCb.current = onActiveChange;
   const redraw = useRef<(() => void) | null>(null);
+  // Bumped when the browser gives back a lost WebGL context: the renderer is rebuilt from scratch.
+  const [generation, setGeneration] = useState(0);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -716,8 +748,13 @@ export function LiquidGlassCanvas(props: { radius: number; frost: FrostPreset; a
       activeCb.current(false);
       return;
     }
+    rendererRef.current = renderer;
+    canvas.style.opacity = "0";
 
     let disposed = false;
+    // GPU process reset (driver update or reset, DWM restart): every GL object is gone until the
+    // context comes back, so nothing is drawn or uploaded meanwhile and the CSS fallback shows.
+    let lost = false;
     let inflight = false;
     let wanted = 0;
     let fetched = -1;
@@ -749,10 +786,11 @@ export function LiquidGlassCanvas(props: { radius: number; frost: FrostPreset; a
 
     const draw = (now: number) => {
       raf = 0;
-      if (disposed) return;
+      if (disposed || lost) return;
       // More diffusion over bright backdrops (from the eased luminance), in 0.1 steps so the cached
       // blur pyramid is rebuilt at most ~10 times while the luminance eases.
       const frost = brightDiffusion(frostRef.current, lum < 0 ? 0 : Math.round(10 * smoothstep(0.4, 0.8, lum)) / 10);
+      renderer.bulge = bulgeRef.current ? 1 : 0;
       let ok = renderer.prepare(frost);
       if (ok) {
         const dt = easedAt ? Math.min(0.1, (now - easedAt) / 1000) : 0;
@@ -780,6 +818,8 @@ export function LiquidGlassCanvas(props: { radius: number; frost: FrostPreset; a
       }
       if (ok !== hasFrame) {
         hasFrame = ok;
+        // Fades in over the CSS fallback (the pill's background eases out at the same pace) instead of popping.
+        canvas.style.opacity = ok ? "1" : "0";
         activeCb.current(ok);
       }
     };
@@ -793,12 +833,12 @@ export function LiquidGlassCanvas(props: { radius: number; frost: FrostPreset; a
       inflight = true;
       const seq = wanted;
       try {
-        const resp = await fetch(`${CAPTURE_URL}?t=${seq}`, { cache: "no-store" });
+        const resp = await fetch(`${CAPTURE_URL}?t=${seq}${CAPTURE_DOCK}`, { cache: "no-store" });
         if (resp.status === 200) {
           const w = Number(resp.headers.get("X-Width"));
           const h = Number(resp.headers.get("X-Height"));
           const buf = new Uint8Array(await resp.arrayBuffer());
-          if (w > 0 && h > 0 && buf.length === w * h * 4 && !disposed) {
+          if (w > 0 && h > 0 && buf.length === w * h * 4 && !disposed && !lost) {
             renderer.upload(w, h, buf, parseInner(resp.headers.get("X-Inner"), w, h));
             scheduleDraw();
           }
@@ -812,54 +852,101 @@ export function LiquidGlassCanvas(props: { radius: number; frost: FrostPreset; a
       }
     };
 
-    const resize = () => {
-      const dpr = window.devicePixelRatio || 1;
-      const rect = canvas.getBoundingClientRect();
-      const w = Math.max(1, Math.round(rect.width * dpr));
-      const h = Math.max(1, Math.round(rect.height * dpr));
+    // Device-pixel layout size: unlike getBoundingClientRect it ignores the pill's slide-away scale (0.94), which
+    // left the buffer under-resolved after a reveal, and it also fires when the dock moves to a screen of another scale.
+    const resize = (entries: ResizeObserverEntry[]) => {
+      const box = entries[entries.length - 1]?.devicePixelContentBoxSize?.[0];
+      if (!box) return;
+      const w = Math.max(1, Math.round(box.inlineSize));
+      const h = Math.max(1, Math.round(box.blockSize));
       if (canvas.width !== w || canvas.height !== h) {
         canvas.width = w;
         canvas.height = h;
-        scheduleDraw();
+        // Resizing clears the buffer: repaint before this frame is shown (an rAF draw left the bar transparent for one).
+        if (raf) cancelAnimationFrame(raf);
+        draw(performance.now());
       }
     };
     const ro = new ResizeObserver(resize);
-    ro.observe(canvas);
-    resize();
+    ro.observe(canvas, { box: "device-pixel-content-box" });
 
     // Cursor droplet: composite-only redraws, one per animation frame at most.
     const offHover = onGlassHover(() => {
       if (hasFrame) scheduleDraw();
     });
 
-    const off = subscribe("glass:frame", (seq) => {
-      wanted = seq;
-      void pull();
-    });
+    // preventDefault keeps the context restorable; once it is back the effect runs again.
+    const onLost = (e: Event) => {
+      e.preventDefault();
+      lost = true;
+      if (raf) cancelAnimationFrame(raf);
+      raf = 0;
+      if (hasFrame) {
+        hasFrame = false;
+        activeCb.current(false);
+      }
+      console.warn("[taskbarglass] liquid glass lost its WebGL context");
+    };
+    const onRestored = () => setGeneration((g) => g + 1);
+    canvas.addEventListener("webglcontextlost", onLost);
+    canvas.addEventListener("webglcontextrestored", onRestored);
+
+    // Solid themes never read the desktop: their flat source is uploaded by the effect below.
+    const off = solidRef.current
+      ? () => undefined
+      : subscribe("glass:frame", (seq) => {
+          wanted = seq;
+          void pull();
+        });
     // Pick up a frame captured before this component mounted.
-    wanted = Number.MAX_SAFE_INTEGER;
-    void pull();
+    if (!solidRef.current) {
+      wanted = Number.MAX_SAFE_INTEGER;
+      void pull();
+    }
 
     return () => {
       disposed = true;
       redraw.current = null;
+      rendererRef.current = null;
       off();
       offHover();
       ro.disconnect();
+      canvas.removeEventListener("webglcontextlost", onLost);
+      canvas.removeEventListener("webglcontextrestored", onRestored);
       if (raf) cancelAnimationFrame(raf);
-      renderer.dispose();
+      // A lost context's objects are already gone (deleting them on the restored one only warns).
+      if (!lost) renderer.dispose();
       host?.style.removeProperty("--lb-glass-lum");
       host?.style.removeProperty("--glass-contrast-boost");
       if (host) delete host.dataset.glassBright;
       activeCb.current(false);
     };
-  }, []);
+  }, [generation]);
 
-  // Slider / theme / radius / ambient changes re-composite the frame already on the GPU.
+  // Solid source: a small flat frame of the theme's surface colour (BGRA, like the capture).
+  useEffect(() => {
+    const renderer = rendererRef.current;
+    if (!solid || !renderer) return;
+    const [r, g, b] = cssRgb(solid);
+    renderer.body = [r, g, b];
+    const w = 32;
+    const h = 16;
+    const px = new Uint8Array(w * h * 4);
+    for (let i = 0; i < px.length; i += 4) {
+      px[i] = Math.round(b * 255);
+      px[i + 1] = Math.round(g * 255);
+      px[i + 2] = Math.round(r * 255);
+      px[i + 3] = 255;
+    }
+    renderer.upload(w, h, px, [0, 0, w, h]);
+    redraw.current?.();
+  }, [solid, generation]);
+
+  // Slider / theme / radius / ambient / bulge changes re-composite the frame already on the GPU.
   useEffect(() => {
     ambientRef.current = ambient.length ? [0, 1, 2].flatMap((i) => cssRgb(ambient[i] ?? ambient[0])) : null;
     redraw.current?.();
-  }, [frost, radius, ambient.join("|"), tintFill]);
+  }, [frost, radius, ambient.join("|"), tintFill, props.bulge]);
 
   // The canvas covers the pill's border box (the pill border is transparent while glass is live)
   // plus PAD on every side, where the droplet, the stretched ends and the drop shadow are drawn.
@@ -867,7 +954,7 @@ export function LiquidGlassCanvas(props: { radius: number; frost: FrostPreset; a
     <canvas
       ref={canvasRef}
       className="pointer-events-none absolute"
-      style={{ left: -1 - PAD, top: -1 - PAD, width: `calc(100% + ${2 + 2 * PAD}px)`, height: `calc(100% + ${2 + 2 * PAD}px)` }}
+      style={{ left: -1 - PAD, top: -1 - PAD, width: `calc(100% + ${2 + 2 * PAD}px)`, height: `calc(100% + ${2 + 2 * PAD}px)`, transition: "opacity 220ms ease" }}
       aria-hidden
     />
   );

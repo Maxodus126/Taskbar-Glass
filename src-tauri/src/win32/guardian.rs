@@ -60,6 +60,7 @@ pub fn spawn() {
 }
 
 /// Returns true when a guardian process with `pid` is still alive.
+#[allow(dead_code)]
 pub fn is_alive(pid: u32) -> bool {
     if pid == 0 {
         return false;
@@ -79,6 +80,7 @@ pub fn is_alive(pid: u32) -> bool {
 
 /// Respawn the guardian if it died (e.g. a stray taskkill that hit it). Called periodically from the
 /// watcher loop while the main app is alive. Idempotent.
+#[allow(dead_code)]
 pub fn ensure_alive() {
     if is_alive(GUARDIAN_PID.load(Ordering::SeqCst)) {
         return;

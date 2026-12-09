@@ -1,6 +1,6 @@
 // Developer widgets: GitHub contribution heatmap + notifications, LeetCode, custom API counter.
 
-import { Activity } from "lucide-react";
+import { Activity, Flame } from "lucide-react";
 import { BrandGlyph, ProviderState, WidgetCard } from "../components/ui";
 import { useI18n } from "../i18n";
 import { formatCount, formatSigned } from "../lib/format";
@@ -39,7 +39,7 @@ export function GithubWidget({ span }: WidgetProps) {
           {glyph}
           {d.notifications > 0 && (
             <span
-              className="absolute -right-1.5 -top-1.5 min-w-[15px] rounded-full px-1 text-center font-bold text-white"
+              className="absolute -end-1.5 -top-1.5 min-w-[15px] rounded-full px-1 text-center font-bold text-white"
               style={{ background: "var(--lb-accent)", fontSize: 9, lineHeight: "15px" }}
             >
               {d.notificationsMore ? "50+" : d.notifications}
@@ -83,8 +83,9 @@ export function LeetcodeWidget({ span }: WidgetProps) {
           <div className="truncate font-semibold tabular-nums">
             {formatCount(d.solved)}{span !== "1x1" && <span className="font-normal lb-muted"> {t("leetcode.solved")}</span>}
           </div>
-          <div className="truncate tabular-nums" style={{ fontSize: "var(--lb-small)", color: "#FFA116" }}>
-            🔥 {span === "1x1" ? d.streak : t("leetcode.streak", { count: d.streak })}
+          <div className="flex min-w-0 items-center gap-0.5 tabular-nums" style={{ fontSize: "var(--lb-small)", color: "#FFA116" }}>
+            <Flame size={10} strokeWidth={2.6} className="shrink-0" aria-hidden />
+            <span className="truncate">{span === "1x1" ? d.streak : t("leetcode.streak", { count: d.streak })}</span>
           </div>
         </div>
         {span !== "1x1" && (

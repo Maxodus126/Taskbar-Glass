@@ -9,5 +9,9 @@ fn main() {
         }
         return;
     }
+    if let Some(pos) = args.iter().position(|a| a == taskbarglass_lib::WINKEY_FLAG) {
+        taskbarglass_lib::run_win_key_helper(&args[pos + 1..]);
+        return;
+    }
     taskbarglass_lib::run()
 }

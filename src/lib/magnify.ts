@@ -10,7 +10,7 @@ import type { DockPosition } from "../types/taskbarglass";
 //   --mag-lift-y/-x   the icon's lift toward the screen centre (−4 px docked bottom, +4 px top / left)
 //
 // Local compression, not expansion: the hovered icon grows to ~1.34× while its neighbours shrink
-// (~0.84× at distance 1, ~0.92× at distance 2 — a Mexican-hat profile), so the strip keeps its
+// (~0.84× at distance 1, ~0.92× at distance 2, a Mexican-hat profile), so the strip keeps its
 // resting footprint. `layoutStrip` keeps the point under the cursor fixed (like the macOS dock) and
 // clamps the strip to its resting bounds: no icon is ever pushed into a neighbouring widget, past
 // the capsule's ends, or (vertical clamp from the measured geometry) above or below the capsule.
@@ -172,7 +172,7 @@ export interface MagnifierOptions {
   onActiveChange?: (active: boolean) => void;
 }
 
-const SPRING = 18; // 1/s — settles in ~0.22 s, no overshoot
+const SPRING = 18; // 1/s, settles in ~0.22 s, no overshoot
 /** Angular frequency of the glass cursor spring (rad/s): ~45 px lag at a fast 1000 px/s swipe. */
 const GLASS_OMEGA = 45;
 
@@ -233,6 +233,8 @@ export function attachMagnifier(pill: HTMLElement, opts: MagnifierOptions): () =
             scale,
           };
         });
+        // Screen order, not DOM order: in RTL the first DOM item is the rightmost.
+        items.sort((a, b) => a.left - b.left);
         const n = items.length;
         const left = n ? items[0].left : 0;
         const right = n ? items[n - 1].left + items[n - 1].width : 0;
@@ -277,7 +279,10 @@ export function attachMagnifier(pill: HTMLElement, opts: MagnifierOptions): () =
     // The pill may still be sliding / scaling in (auto-hide reveal): geometry measured mid-slide
     // put the icons off the capsule, so maxIconScale capped them at 1×. Re-measure until it rests.
     const m = measuredPill;
-    if (!m || Math.abs(pr.top - m.top) > 0.5 || Math.abs(pr.left - m.left) > 0.5 || Math.abs(pr.width - m.width) > 0.5) measure();
+    // `settled`: everything back at rest (the loop stops). `moving`: something still heads for its target;
+    // with the cursor resting on the dock and nothing moving, the loop idles until the next pointer event.
+    let moving = !m || Math.abs(pr.top - m.top) > 0.5 || Math.abs(pr.left - m.left) > 0.5 || Math.abs(pr.width - m.width) > 0.5;
+    if (moving) measure();
     const bulge = opts.bulge();
     let settled = true;
     let best: { t: Tracked; shift: number; strip: Strip } | null = null;
@@ -291,7 +296,7 @@ export function attachMagnifier(pill: HTMLElement, opts: MagnifierOptions): () =
       const over = inside && along >= s.left - s.slot * 0.25 && along <= s.right + s.slot * 0.25;
       const wTarget = over ? 1 : 0;
       s.weight += (wTarget - s.weight) * k;
-      if (Math.abs(wTarget - s.weight) > 0.002) settled = false;
+      if (Math.abs(wTarget - s.weight) > 0.002) moving = true;
       if (over) radiusTarget = s.slot * 0.6;
 
       const cx = Math.min(s.right, Math.max(s.left, along));
@@ -301,7 +306,8 @@ export function attachMagnifier(pill: HTMLElement, opts: MagnifierOptions): () =
         const cap = maxIconScale(t.iconCenterY, t.iconHalf, crossStart(pr), crossEnd(pr), edge, vertical ? 0 : bulge, MAG_LIFT);
         const target = 1 + (Math.min(profile, cap) - 1) * s.weight;
         t.scale += (target - t.scale) * k;
-        if (Math.abs(target - t.scale) > 0.002 || Math.abs(t.scale - 1) > 0.002) settled = false;
+        if (Math.abs(target - t.scale) > 0.002) moving = true;
+        if (Math.abs(t.scale - 1) > 0.002) settled = false;
       }
       const lay = layoutStrip(s.items.map((t) => t.left), s.items.map((t) => t.width), s.items.map((t) => t.scale), cx);
       s.items.forEach((t, i) => {
@@ -314,15 +320,17 @@ export function attachMagnifier(pill: HTMLElement, opts: MagnifierOptions): () =
 
     glass += (glassTarget - glass) * k;
     glassRadius += (radiusTarget - glassRadius) * k;
-    if (Math.abs(glassTarget - glass) > 0.003) settled = false;
+    if (Math.abs(glassTarget - glass) > 0.003 || Math.abs(radiusTarget - glassRadius) > 0.05) moving = true;
     const gx = cursorX - pr.left;
     // Entering from rest: start the spring under the cursor instead of sweeping in from afar.
     if (glass < 0.02 && glassTarget > 0) [glassX, glassVel] = [gx, 0];
     else [glassX, glassVel] = springStep(glassX, glassVel, gx, GLASS_OMEGA, dt);
-    if (Math.abs(glassVel) > 2) settled = false;
+    if (Math.abs(glassVel) > 2) moving = true;
     const half = Math.max(1, pr.height / 2);
     const gy = Math.max(-1, Math.min(1, ((cursorY - (pr.top + half)) / half) * liftDir));
     glassY += (gy - glassY) * k;
+    if (Math.abs(gy - glassY) > 0.003) moving = true;
+    if (moving) settled = false;
     // The shader's droplet runs along a horizontal capsule only: a vertical dock keeps a still rim.
     publishGlass({ active: vertical ? 0 : glass, x: glassX, vel: glassVel, y: glassY, radius: glassRadius, edge });
 
@@ -340,12 +348,14 @@ export function attachMagnifier(pill: HTMLElement, opts: MagnifierOptions): () =
       label.style.opacity = show ? String(Math.min(1, (hit.t.scale - 1.2) * 8)) : "0";
     }
 
-    if (settled) {
-      // At rest: stop looping. While the pointer rests *inside* the dock, keep the last
-      // published hover state but re-arm only on the next move (onMove → start()); a settled
-      // frame still schedules the next frame until the cursor moves, so the 24/7 dock would
-      // otherwise burn a full 60 fps WebGL composite for as long as the pointer stays still.
-      if (!inside) stop();
+    if (!inside && settled) {
+      stop();
+      return;
+    }
+    // Cursor resting on the dock: the frame above is final. Looping on re-published the same glass state, so
+    // the shader redrew the dock at the display rate for as long as the pointer stayed on it.
+    if (!moving) {
+      last = 0;
       return;
     }
     raf = requestAnimationFrame(frame);
@@ -366,9 +376,13 @@ export function attachMagnifier(pill: HTMLElement, opts: MagnifierOptions): () =
     const r = pill.getBoundingClientRect();
     cursorX = e.clientX;
     cursorY = e.clientY;
-    const within = vertical
-      ? cursorY >= r.top && cursorY <= r.bottom && cursorX >= r.left - MAG_HEADROOM && cursorX <= r.right + MAG_HEADROOM
-      : cursorX >= r.left && cursorX <= r.right && cursorY >= r.top - MAG_HEADROOM && cursorY <= r.bottom + MAG_HEADROOM;
+    // Headroom only toward the screen centre, like the dock's hit region: the strip between the pill and the
+    // screen edge belongs to the app below (a video player's controls).
+    const edge = opts.edge();
+    const within =
+      edge === "left" || edge === "right"
+        ? cursorY >= r.top && cursorY <= r.bottom && cursorX >= r.left - (edge === "right" ? MAG_HEADROOM : 0) && cursorX <= r.right + (edge === "left" ? MAG_HEADROOM : 0)
+        : cursorX >= r.left && cursorX <= r.right && cursorY >= r.top - (edge === "bottom" ? MAG_HEADROOM : 0) && cursorY <= r.bottom + (edge === "top" ? MAG_HEADROOM : 0);
     if (within && !inside) {
       inside = true;
       // Fresh geometry when entering from rest (widgets may have moved).

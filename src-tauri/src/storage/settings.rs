@@ -138,7 +138,7 @@ pub struct PrayerConfig {
     pub city: String,
     pub latitude: f64,
     pub longitude: f64,
-    /// Aladhan method id: 3 MWL (default), 12 UOIF France, 2 ISNA, 4 Umm al-Qura.
+    /// Aladhan method id: 3 MWL (default), 12 UOIF France, 2 ISNA, 4 Umm al-Qura, 17 JAKIM Malaysia.
     pub method: u32,
     /// Reminder before the adhan: 0 (off), 5, 10 or 15 minutes.
     pub reminder_minutes: u32,
@@ -167,27 +167,49 @@ impl Default for PrayerConfig {
 
 /// Default « Clair ↔ Givré » level: clear enough for the desktop to read through the glass.
 pub const DEFAULT_FROST_LEVEL: f64 = 0.2;
+/// The dock's distance from its screen edge until the user moves it (`window_manager::EDGE_MARGIN`).
+pub const DEFAULT_DOCK_OFFSET: f64 = 10.0;
+pub const MAX_DOCK_OFFSET: f64 = 48.0;
+
+/// Largest « CSS personnalisé » kept (bytes).
+pub const MAX_CUSTOM_CSS: usize = 32 * 1024;
 
 /// Current settings document revision.
-pub const SCHEMA: u32 = 7;
+pub const SCHEMA: u32 = 8;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     pub theme: String,
     pub size: String,
-    /// Continuous dock scale (0.6..1.5) multiplying the size preset; 1.0 = the preset's exact size.
-    pub scale: f64,
     pub position: String,
     pub monitor: Option<String>,
+    /// Continuous dock scale (0.6..1.5) multiplying the size preset; 1.0 = the preset's exact size.
+    pub scale: f64,
+    /// The screen was picked in Settings › Dock: the dock stays there instead of following the cursor to another
+    /// screen's edge (auto-hide then reacts on that screen only). Off: it follows, as before.
+    pub monitor_pinned: bool,
     pub taskbar_mode: String,
     pub hide_on_fullscreen: bool,
+    /// « Seulement sur le bureau »: the dock shows only while the desktop (or Taskbar Glass itself) is in front, hidden over
+    /// every app window (Discord user request: « I want it showing with the wallpaper, not all times »). Off by default.
+    pub desktop_only: bool,
+    /// While a fullscreen app has the dock hidden, a cursor resting still at the docked edge (no
+    /// button held) for 650 ms peeks the dock. Off by default: aim flicks must never reveal it.
+    pub fullscreen_dwell_reveal: bool,
     /// « Masquer automatiquement le dock »: slide away when the cursor leaves, reveal at the screen edge. On for new installs.
     pub auto_hide_dock: bool,
+    /// « Dock sur tous les écrans »: an extra dock on every other monitor. On by default.
+    pub dock_all_monitors: bool,
+    /// « Verre liquide sur tous les écrans »: extra docks get their own live capture (one more desktop
+    /// duplication and thread per extra screen, so more CPU / RAM). Off by default: they paint the theme surface.
+    pub glass_all_monitors: bool,
     /// macOS genie on dock minimize / restore; off = Windows' own window animation.
     pub macos_window_animation: bool,
-    /// Motion used while `macos_window_animation` is on: "genie" | "warp" | "pop" | "glide" | "none".
+    /// Motion used while `macos_window_animation` is on: "genie" | "pop" | "glide" | "windows" | "none" (old "warp" = genie).
     pub window_animation_style: String,
+    /// Genie length preset: "fast" (190 ms) | "normal" (260 ms) | "smooth" (340 ms).
+    pub window_animation_speed: String,
     /// Dock glass tint swatch: "clear" | "azure" | "violet" | "mint" | "smoke" | "rose" | "amber" | "ocean".
     pub glass_tint: String,
     /// The first-launch Setup Wizard was finished (false only for a fresh install).
@@ -195,8 +217,11 @@ pub struct Settings {
     pub simulation: bool,
     pub do_not_disturb: bool,
     pub launch_at_login: bool,
+    /// « Mode économie (PC peu puissant) »: live glass at 15 fps, slower hardware sampling. A missing
+    /// value (fresh install or an older settings document) starts on when the PC is low-end.
+    pub eco_mode: bool,
     pub accent: String,
-    /// UI language: "fr" (default) | "en" | "es" | "de" | "pt" | "it" | "ru" | "tr" | "ar" | "ja" | "ko" | "zh".
+    /// UI language: "fr" (default) | "en" | "es" | "de" | "pt" | "it" | "ru" | "tr" | "ar" | "ja" | "ko" | "zh" | "nl" | "fa".
     pub language: String,
     /// « Clair ↔ Givré »: 0.0 ultra-clear optical glass .. 1.0 deep matte frost (0.2 default).
     pub glass_frost_level: f64,
@@ -204,6 +229,49 @@ pub struct Settings {
     pub clear_mode: bool,
     /// « Ambiance Musique »: soft glow tinted by the playing track's cover art.
     pub music_ambiance: bool,
+    /// « Effet de bulle »: the capsule swells under the cursor (shader droplet + icon room).
+    pub glass_bulge: bool,
+    /// « Visible dans les captures »: liquid glass refracts a still snapshot of the desktop so the dock
+    /// can drop WDA_EXCLUDEFROMCAPTURE and show up in screenshots / streams.
+    pub capture_visible: bool,
+    /// Module Manager: widget modules switched off (their tiles leave the dock and the picker, layout kept).
+    pub disabled_modules: Vec<String>,
+    /// "all" = every app window on the dock; "monitor" = only windows on the dock's monitor.
+    pub apps_scope: String,
+    /// Dock app icons in this order (app ids); apps not listed follow in their usual order.
+    pub app_order: Vec<String>,
+    /// How many app icons the dock shows (0 = all).
+    pub apps_max: u32,
+    /// Percent per wheel notch over a dock app icon (that app's mixer volume): 1, 2 or 5.
+    pub app_volume_step: u32,
+    /// A lone Windows key press opens Taskbar Glass search instead of Start (off by default).
+    pub win_key_search: bool,
+    /// A lone Windows key press opens Taskbar Glass's Start menu instead of Windows' (on by default, Windows Start stays one more press away; wins over search).
+    pub win_key_menu: bool,
+    /// Alt+Space opens Taskbar Glass search (off by default: it is Windows' window menu and PowerToys Run's shortcut).
+    pub search_hotkey: bool,
+    /// "float": windows go under the dock (full-height work area); "reserve": the dock's band is taken off the
+    /// work area so maximized windows stop above it (only while the dock does not auto-hide).
+    pub window_overlap: String,
+    /// Distance between the dock and its screen edge, logical px (0 .. 48).
+    pub dock_offset: f64,
+    /// « Style de la barre : Pleine largeur »: a top / bottom dock spans its whole screen edge, flush with it (no offset),
+    /// square corners, like the Windows taskbar. Side docks ignore it.
+    pub full_width: bool,
+    /// « Contour » (every theme): the bar border, its inner lip, the tile rings and the glass rim. Off = no line at all.
+    pub bar_outline: bool,
+    /// Clock format: "auto" (the language decides) | "12h" | "24h" (any language).
+    pub time_format: String,
+    /// The dock's Start button picture: a `storage::media` file name (GIF / PNG / JPG / WebP in `widget_media`),
+    /// `None` = the default mark.
+    pub start_button_image_path: Option<String>,
+    /// Start button width in square tiles (1 .. 4), set by dragging its edge.
+    pub start_button_width: f64,
+    /// Settings › Avancé « CSS personnalisé »: the user's own stylesheet, applied to the docks only (#15).
+    /// Capped at `MAX_CUSTOM_CSS` bytes.
+    pub custom_css: String,
+    /// How the picture fills the Start button: "cover" | "contain".
+    pub start_button_fit: String,
     /// Dock corner radius in px (cards follow concentrically).
     pub dock_radius: f64,
     /// Liquid-glass refraction strength multiplier (0.5 .. 2, 1 = calibrated default).
@@ -227,28 +295,54 @@ impl Default for WorldClock {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            theme: "white-glass".into(),
+            theme: "beige".into(), // the Taskbar Glass icon colour; a new install starts in Taskbar Glass, not the WinGlass glass
             size: "medium".into(),
             scale: 1.0,
             position: "bottom".into(),
             monitor: None,
+            monitor_pinned: false,
             taskbar_mode: "completely_hidden".into(),
             hide_on_fullscreen: true,
+            desktop_only: false,
+            fullscreen_dwell_reveal: false,
             auto_hide_dock: true,
+            dock_all_monitors: true,
+            glass_all_monitors: false,
             macos_window_animation: true,
             window_animation_style: "genie".into(),
+            window_animation_speed: "normal".into(),
             glass_tint: "clear".into(),
             has_completed_setup: false,
             simulation: false,
             do_not_disturb: false,
             // « Lancer au démarrage de Windows » is on for a fresh install.
             launch_at_login: true,
-            accent: "#F43F5E".into(),
+            eco_mode: crate::win32::os::low_end_pc(),
+            accent: "#0A84FF".into(),
             language: "fr".into(),
             glass_frost_level: DEFAULT_FROST_LEVEL,
             clear_mode: false,
             music_ambiance: false,
-            dock_radius: 28.0,
+            glass_bulge: true,
+            capture_visible: false,
+            disabled_modules: Vec::new(),
+            apps_scope: "all".into(),
+            app_order: Vec::new(),
+            apps_max: 0,
+            app_volume_step: 5,
+            win_key_search: false,
+            win_key_menu: true, // on by default (also for WinGlass users, whose settings never had the key)
+            search_hotkey: false,
+            window_overlap: "float".into(),
+            dock_offset: DEFAULT_DOCK_OFFSET,
+            full_width: false,
+            bar_outline: true,
+            time_format: "auto".into(),
+            start_button_image_path: None,
+            start_button_width: 1.0,
+            custom_css: String::new(),
+            start_button_fit: "cover".into(),
+            dock_radius: 22.0,
             glass_refraction: 1.0,
             schema: SCHEMA,
             pomodoro_focus_minutes: 25,
@@ -276,12 +370,28 @@ impl Settings {
     }
 
     /// Parse a stored document, upgrading older revisions. Returns `(settings, changed)`.
+    /// Cut an oversized custom stylesheet at a character boundary.
+    pub fn cap_custom_css(&mut self) {
+        if self.custom_css.len() > MAX_CUSTOM_CSS {
+            let mut end = MAX_CUSTOM_CSS;
+            while !self.custom_css.is_char_boundary(end) {
+                end -= 1;
+            }
+            self.custom_css.truncate(end);
+        }
+    }
+
     pub fn parse(json: &str) -> (Settings, bool) {
         let Ok(mut settings) = serde_json::from_str::<Settings>(json) else { return (Settings::default(), false) };
         // `#[serde(default)]` fills a missing `schema` with the current one, so read it raw.
         let raw = serde_json::from_str::<serde_json::Value>(json).ok();
         let stored = raw.as_ref().and_then(|v| v.get("schema").and_then(|s| s.as_u64())).unwrap_or(1) as u32;
         let migrated = stored < SCHEMA;
+        // The old « Bannière large » flag became a free width; it showed at about 2.5 tiles.
+        if raw.as_ref().is_some_and(|v| v.get("startButtonWide") == Some(&serde_json::Value::Bool(true)) && v.get("startButtonWidth").is_none()) {
+            settings.start_button_width = 2.5;
+        }
+        settings.start_button_width = if settings.start_button_width.is_finite() { settings.start_button_width.clamp(1.0, 4.0) } else { 1.0 };
         if stored < 2 && settings.taskbar_mode == "auto_hide" {
             // Revision 2: an auto-hidden Windows 11 taskbar still pops up over the dock when the
             // cursor touches the screen edge, so the old default becomes "completely hidden".
@@ -318,16 +428,31 @@ impl Settings {
             // Revision 7: the first-launch Setup Wizard. An existing install has been set up already.
             settings.has_completed_setup = true;
         }
+        if stored < 8 {
+            // Revision 8: the Windows taskbar is hidden for everyone once (Taskbar Glass 2.0.2), whatever was picked before.
+            // A choice made after that, the emergency hotkey included, is kept.
+            settings.taskbar_mode = "completely_hidden".into();
+        }
+        settings.scale = if settings.scale.is_finite() { settings.scale.clamp(0.6, 1.5) } else { 1.0 };
         settings.glass_frost_level = if settings.glass_frost_level.is_finite() { settings.glass_frost_level.clamp(0.0, 1.0) } else { DEFAULT_FROST_LEVEL };
         settings.dock_radius = if settings.dock_radius.is_finite() { settings.dock_radius.clamp(8.0, 34.0) } else { 22.0 };
         settings.glass_refraction = if settings.glass_refraction.is_finite() { settings.glass_refraction.clamp(0.5, 2.0) } else { 1.0 };
-        settings.scale = if settings.scale.is_finite() { settings.scale.clamp(0.6, 1.5) } else { 1.0 };
-        // Sanitize `theme` against the known set so a foreign/legacy value can't desync
-        // `uses_glass_capture` (Rust) from the rendered theme (TS remaps unknown -> liquid-glass).
-        // Unknown -> default white-glass; the migration above already handled "ios-glass".
-        match settings.theme.as_str() {
-            "liquid-glass" | "matte-glass" | "midnight" | "white" | "black" | "white-glass" => {}
-            _ => settings.theme = "white-glass".into(),
+        settings.cap_custom_css();
+        settings.dock_offset = if settings.dock_offset.is_finite() { settings.dock_offset.clamp(0.0, MAX_DOCK_OFFSET) } else { DEFAULT_DOCK_OFFSET };
+        if !matches!(settings.time_format.as_str(), "12h" | "24h") {
+            settings.time_format = "auto".into();
+        }
+        if settings.window_overlap != "reserve" {
+            settings.window_overlap = "float".into();
+        }
+        // Only a file this app stored itself (never a path) is shown as the Start button.
+        settings.start_button_image_path.take_if(|name| !crate::storage::media::valid_name(name));
+        if settings.start_button_fit != "contain" {
+            settings.start_button_fit = "cover".into();
+        }
+        // Midnight Obsidian was removed (Taskbar Glass 2.0.5): its users get the matte Obsidian Black.
+        if settings.theme == "midnight" {
+            settings.theme = "obsidian".into();
         }
         settings.schema = SCHEMA;
         (settings, migrated)
@@ -340,15 +465,31 @@ impl Settings {
 
     /// The liquid-glass backdrop is captured only while the bar itself is drawn: Mode Clear removes it.
     pub fn uses_glass_capture(&self) -> bool {
-        matches!(self.theme.as_str(), "liquid-glass" | "matte-glass" | "white-glass") && !self.clear_mode
+        matches!(self.theme.as_str(), "liquid-glass" | "matte-glass") && !self.clear_mode
+    }
+
+    /// The dock's band comes off the work area: « Réserver l'espace » with a dock that stays on screen.
+    pub fn reserves_space(&self) -> bool {
+        self.window_overlap == "reserve" && !self.auto_hide_dock
+    }
+
+    /// A full-width bar: the setting on a top / bottom dock (side docks stay columns).
+    pub fn full_bar(&self) -> bool {
+        self.full_width && !matches!(self.position.as_str(), "left" | "right")
+    }
+
+    /// The dock's distance from its screen edge, logical px: a full-width bar sits flush with it.
+    pub fn edge_offset(&self) -> f64 {
+        if self.full_bar() { 0.0 } else { self.dock_offset }
     }
 
     /// Dock bar height in logical pixels for the size preset, scaled by `scale`.
     pub fn dock_height(&self) -> f64 {
         let base = match self.size.as_str() {
-            "compact" => 46.0,
-            "large" => 70.0,
-            _ => 58.0,
+            "xs" => 34.0,
+            "compact" => 40.0,
+            "large" => 58.0,
+            _ => 48.0,
         };
         base * self.scale.clamp(0.6, 1.5)
     }
@@ -356,13 +497,58 @@ impl Settings {
 
 #[cfg(test)]
 mod tests {
-    use super::{DEFAULT_FROST_LEVEL, Settings};
+    use super::{DEFAULT_FROST_LEVEL, MAX_CUSTOM_CSS, Settings};
 
     #[test]
-    fn first_launch_is_french_white_live_glass_with_hidden_taskbar() {
+    fn the_start_button_picture_is_only_ever_one_of_our_media_files() {
+        let (s, _) = Settings::parse(r#"{"schema":7,"startButtonImagePath":"frame-17.gif","startButtonWide":true,"startButtonFit":"contain"}"#);
+        assert_eq!(s.start_button_image_path.as_deref(), Some("frame-17.gif"));
+        assert_eq!(s.start_button_width, 2.5);
+        assert_eq!(s.start_button_fit, "contain");
+        let (s, _) = Settings::parse(r#"{"schema":7,"startButtonWidth":9}"#);
+        assert_eq!(s.start_button_width, 4.0);
+        let (s, _) = Settings::parse(r#"{"schema":7,"startButtonImagePath":"..\taskbarglass.db","startButtonFit":"stretch"}"#);
+        assert_eq!(s.start_button_image_path, None);
+        assert_eq!(s.start_button_fit, "cover");
+        let d = Settings::default();
+        assert_eq!((d.start_button_image_path, d.start_button_width, d.start_button_fit.as_str()), (None, 1.0, "cover"));
+    }
+
+    #[test]
+    fn custom_css_is_capped_on_a_character_boundary() {
+        let mut s = Settings { custom_css: "é".repeat(MAX_CUSTOM_CSS), ..Settings::default() };
+        s.cap_custom_css();
+        assert!(s.custom_css.len() <= MAX_CUSTOM_CSS && s.custom_css.chars().all(|c| c == 'é'));
+        let (loaded, _) = Settings::parse(&format!(r#"{{"customCss":"{}"}}"#, "a".repeat(MAX_CUSTOM_CSS + 10)));
+        assert_eq!(loaded.custom_css.len(), MAX_CUSTOM_CSS);
+        assert!(!Settings::default().monitor_pinned, "the dock keeps following the cursor until a screen is picked");
+    }
+
+    #[test]
+    fn dock_offset_and_overlap_are_clamped_and_reserve_needs_a_dock_that_stays() {
+        let d = Settings::default();
+        assert_eq!((d.dock_offset, d.window_overlap.as_str(), d.search_hotkey), (10.0, "float", false));
+        let (s, _) = Settings::parse(r#"{"schema":8,"dockOffset":99,"windowOverlap":"half","autoHideDock":false}"#);
+        assert_eq!((s.dock_offset, s.window_overlap.as_str()), (48.0, "float"));
+        assert!(!s.reserves_space());
+        let (s, _) = Settings::parse(r#"{"schema":8,"dockOffset":-3,"windowOverlap":"reserve","autoHideDock":false}"#);
+        assert_eq!(s.dock_offset, 0.0);
+        assert!(s.reserves_space());
+        let (s, _) = Settings::parse(r#"{"schema":8,"windowOverlap":"reserve","autoHideDock":true}"#);
+        assert!(!s.reserves_space(), "an auto-hiding dock never keeps a band of the screen");
+        let (s, _) = Settings::parse(r#"{"schema":8,"timeFormat":"24h"}"#);
+        assert_eq!(s.time_format, "24h");
+        let (s, _) = Settings::parse(r#"{"schema":8,"timeFormat":"25h"}"#);
+        assert_eq!((s.time_format.as_str(), d.time_format.as_str()), ("auto", "auto"));
+    }
+
+    #[test]
+    fn first_launch_is_french_taskbarglass_beige_with_hidden_taskbar() {
         let s = Settings::default();
         assert_eq!(s.language, "fr");
-        assert_eq!(s.theme, "white-glass");
+        assert_eq!(s.theme, "beige");
+        assert!(s.win_key_menu);
+        assert!(Settings::parse(r#"{"theme":"black"}"#).0.win_key_menu, "a WinGlass settings file without the key gets it on");
         assert_eq!(s.glass_frost_level, DEFAULT_FROST_LEVEL);
         assert!(s.launch_at_login);
         assert_eq!(s.taskbar_mode, "completely_hidden");
@@ -374,7 +560,7 @@ mod tests {
         let v1 = r#"{"theme":"midnight","size":"large","position":"top","taskbarMode":"native"}"#;
         let s: Settings = serde_json::from_str(v1).expect("v1 settings parse");
         assert_eq!(s.theme, "midnight");
-        assert_eq!(s.dock_height(), 70.0);
+        assert_eq!(s.dock_height(), 58.0);
         assert_eq!(s.language, "fr");
         assert_eq!(s.glass_frost_level, DEFAULT_FROST_LEVEL);
     }
@@ -384,14 +570,16 @@ mod tests {
         let (s, changed) = Settings::parse(r#"{"theme":"liquid-glass","taskbarMode":"auto_hide"}"#);
         assert!(changed);
         assert_eq!(s.taskbar_mode, "completely_hidden");
-        // An explicit "native" (e.g. after the emergency hotkey) is never overridden.
-        let (s, _) = Settings::parse(r#"{"taskbarMode":"native"}"#);
-        assert_eq!(s.taskbar_mode, "native");
-        // A current document keeps whatever the user picked, including auto-hide.
-        let current = serde_json::to_string(&Settings { taskbar_mode: "auto_hide".into(), ..Settings::default() }).unwrap();
-        let (s, changed) = Settings::parse(&current);
-        assert!(!changed);
-        assert_eq!(s.taskbar_mode, "auto_hide");
+        // Revision 8 hides it for everyone once, an older "native" included.
+        let (s, _) = Settings::parse(r#"{"schema":7,"taskbarMode":"native"}"#);
+        assert_eq!(s.taskbar_mode, "completely_hidden");
+        // A current document keeps whatever the user picked, auto-hide and native (emergency hotkey) included.
+        for mode in ["auto_hide", "native"] {
+            let current = serde_json::to_string(&Settings { taskbar_mode: mode.into(), ..Settings::default() }).unwrap();
+            let (s, changed) = Settings::parse(&current);
+            assert!(!changed);
+            assert_eq!(s.taskbar_mode, mode);
+        }
     }
 
     #[test]
@@ -410,7 +598,7 @@ mod tests {
     #[test]
     fn size_presets_map_to_dock_heights() {
         let mut s = Settings::default();
-        for (size, height) in [("compact", 46.0), ("medium", 58.0), ("large", 70.0)] {
+        for (size, height) in [("xs", 34.0), ("compact", 40.0), ("medium", 48.0), ("large", 58.0)] {
             s.size = size.into();
             assert_eq!(s.dock_height(), height);
         }
@@ -449,9 +637,11 @@ mod tests {
         let (s, _) = Settings::parse(r#"{"schema":5,"glassFrostLevel":0.45}"#);
         assert_eq!(s.glass_frost_level, 0.45);
         // A current document keeps its level (clamped) and theme.
-        let (s, changed) = Settings::parse(r#"{"schema":7,"theme":"midnight","glassFrostLevel":3.0}"#);
+        let (s, changed) = Settings::parse(r#"{"schema":8,"theme":"white","glassFrostLevel":3.0}"#);
         assert!(!changed);
-        assert_eq!((s.theme.as_str(), s.glass_frost_level), ("midnight", 1.0));
+        assert_eq!((s.theme.as_str(), s.glass_frost_level), ("white", 1.0));
+        // The removed Midnight Obsidian theme loads as Obsidian Black.
+        assert_eq!(Settings::parse(r#"{"schema":8,"theme":"midnight"}"#).0.theme, "obsidian");
         assert!(!s.uses_glass_capture());
     }
 

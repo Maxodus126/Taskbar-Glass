@@ -1,12 +1,12 @@
 // « Afficher les icônes cachées »: one rounded glass tile with a chevron (^ docked at the bottom, v at
 // the top), directly left of the clock tile. No tray icon lives in the bar itself; the chevron opens
-// a dark frosted card floating 10px above it with every notification-area app — taskbarglass included —
+// a dark frosted card floating 10px above it with every notification-area app, lucent included,
 // in a 5-column grid of crisp icons (name tooltip on hover).
 //
-// Left click opens / restores the app. Right click opens taskbarglass's own glass menu (app icon + name,
+// Left click opens / restores the app. Right click opens lucent's own glass menu (app icon + name,
 // Ouvrir · Paramètres · Quitter). Everything acts on the application itself (win32/tray_icons.rs):
-// the Windows taskbar, its tray and its overflow flyout are never shown or clicked. taskbarglass's own
-// entry opens taskbarglass's Settings modal or runs the restore-taskbar-and-quit path.
+// the Windows taskbar, its tray and its overflow flyout are never shown or clicked. lucent's own
+// entry opens lucent's Settings modal or runs the restore-taskbar-and-quit path.
 
 import { AppWindow, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ExternalLink, Power, Settings, type LucideIcon } from "lucide-react";
 import { createPortal } from "react-dom";
@@ -21,23 +21,23 @@ import { usePreview } from "../lib/hooks";
 import type { TrayAction, TrayIcon, WidgetProps } from "../types/taskbarglass";
 
 const SAMPLE: TrayIcon[] = [
-  { id: "s0", name: "Taskbar Glass", exe: "", iconPng: null, isHiddenOverflow: true, isSelf: true },
+  { id: "s0", name: "Lucent", exe: "", iconPng: null, isHiddenOverflow: true, isSelf: true },
   { id: "s1", name: "Riot Client", exe: "", iconPng: null, isHiddenOverflow: true, isSelf: false },
   { id: "s2", name: "Discord", exe: "", iconPng: null, isHiddenOverflow: true, isSelf: false },
   { id: "s3", name: "AMD Software", exe: "", iconPng: null, isHiddenOverflow: true, isSelf: false },
 ];
 
-/** Card geometry (reference design): 5 columns of 30px icons, 22px gaps and padding. */
+/** Card geometry: 5 columns of 24px icons, 8px gaps, 10px padding (about half the first 30 / 22 / 22 card). */
 const COLUMNS = 5;
-const ICON = 30;
-const GAP = 22;
-const PAD = 22;
+const ICON = 24;
+const GAP = 8;
+const PAD = 10;
 const CARD_WIDTH = COLUMNS * ICON + (COLUMNS - 1) * GAP + 2 * PAD + 2;
 /** While the card is open the list is refreshed this often. */
 const REFRESH_MS = 3000;
 
 const CARD_SURFACE: CSSProperties = {
-  borderRadius: 22,
+  borderRadius: 16,
   // The theme's popover finish (clear glossy sheen on the liquid-glass themes).
   background: "var(--lb-menu)",
   backdropFilter: "blur(30px) saturate(160%)",
@@ -98,11 +98,13 @@ function TrayMenu(props: { menu: MenuState; onAction: (icon: TrayIcon, action: T
       document.addEventListener("contextmenu", onDown as unknown as EventListener, true);
     }, 0);
     document.addEventListener("keydown", onKey);
+    window.addEventListener("blur", onClose);
     return () => {
       window.clearTimeout(t0);
       document.removeEventListener("pointerdown", onDown, true);
       document.removeEventListener("contextmenu", onDown as unknown as EventListener, true);
       document.removeEventListener("keydown", onKey);
+      window.removeEventListener("blur", onClose);
     };
   }, [onClose]);
 
@@ -136,7 +138,7 @@ function TrayMenu(props: { menu: MenuState; onAction: (icon: TrayIcon, action: T
           key={item.action}
           role="menuitem"
           data-testid={`tray-menu-${item.action}`}
-          className="lb-menu-row flex h-[30px] w-full items-center gap-2.5 rounded-[8px] border-none bg-transparent px-2.5 text-left"
+          className="lb-menu-row flex h-[30px] w-full items-center gap-2.5 rounded-[8px] border-none bg-transparent px-2.5 text-start"
           style={{ color: item.danger ? "var(--lb-red)" : "inherit" }}
           onClick={() => {
             onClose();
@@ -162,7 +164,16 @@ export function HiddenTrayButton({ preview: previewProp }: WidgetProps) {
   const [icons, setIcons] = useState<TrayIcon[]>(lastIcons);
   const [loaded, setLoaded] = useState(lastIcons.length > 0);
   const [error, setError] = useState<string | null>(null);
-  const [tip, setTip] = useState<{ name: string; x: number; y: number } | null>(null);
+  // Viewport coordinates: the name lives in a portal above the card, so the card never clips it (a single row
+  // of icons left no room below a top-row icon) and never scrolls sideways under a long one.
+  const [tip, setTip] = useState<{ name: string; x: number; y: number; below: boolean } | null>(null);
+  const tipRef = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    const el = tipRef.current;
+    if (!el || !tip) return;
+    const max = Math.max(8, window.innerWidth - el.offsetWidth - 8);
+    el.style.left = `${Math.min(max, Math.max(8, tip.x - el.offsetWidth / 2))}px`;
+  }, [tip]);
   const [menu, setMenu] = useState<MenuState | null>(null);
 
   const load = useCallback(() => {
@@ -248,7 +259,7 @@ export function HiddenTrayButton({ preview: previewProp }: WidgetProps) {
         }}
       >
         <Chevron size={17} strokeWidth={2.2} className="lb-muted" />
-        {error && <span className="absolute right-[5px] top-[6px] h-1.5 w-1.5 rounded-full" style={{ background: "var(--lb-amber)" }} aria-hidden />}
+        {error && <span className="absolute end-[5px] top-[6px] h-1.5 w-1.5 rounded-full" style={{ background: "var(--lb-amber)" }} aria-hidden />}
       </button>
       <Popover anchor={anchor} open={open} onClose={closeCardUnlessQuitting} width={CARD_WIDTH} surface={CARD_SURFACE} testId="tray-card">
         <div data-testid="tray-panel" className="relative">
@@ -268,8 +279,10 @@ export function HiddenTrayButton({ preview: previewProp }: WidgetProps) {
                   style={{ width: ICON, height: ICON }}
                   aria-label={icon.name}
                   onPointerEnter={(e) => {
-                    const el = e.currentTarget;
-                    setTip({ name: icon.name, x: el.offsetLeft + el.offsetWidth / 2, y: el.offsetTop });
+                    const r = e.currentTarget.getBoundingClientRect();
+                    // Above the icon, unless the window's top edge is too close (36 px = the name + its 9 px gap).
+                    const below = r.top < 36;
+                    setTip({ name: icon.name, x: r.left + r.width / 2, y: below ? r.bottom : r.top, below });
                   }}
                   onPointerLeave={() => setTip(null)}
                   onClick={(e) => {
@@ -278,7 +291,7 @@ export function HiddenTrayButton({ preview: previewProp }: WidgetProps) {
                     run(icon, "open");
                   }}
                   onContextMenu={(e) => {
-                    // taskbarglass's own menu for the app — never the Windows tray.
+                    // lucent's own menu for the app, never the Windows tray.
                     e.preventDefault();
                     e.stopPropagation();
                     // The card stays open under the menu: quitting several apps in a row.
@@ -296,11 +309,13 @@ export function HiddenTrayButton({ preview: previewProp }: WidgetProps) {
               {loaded ? t("tray.none") : t("tray.loading")}
             </div>
           )}
-          {tip && (
-            <div data-testid="tray-tooltip" className="lb-tray-tip" style={{ left: tip.x, top: tip.y }}>
-              {tip.name}
-            </div>
-          )}
+          {tip &&
+            createPortal(
+              <div ref={tipRef} data-testid="tray-tooltip" className="lb-tray-tip" data-below={tip.below ? "" : undefined} style={{ top: tip.y }}>
+                {tip.name}
+              </div>,
+              document.body,
+            )}
         </div>
         {usb.drives && usb.drives.length > 0 && (
           <div data-testid="tray-usb" className="mt-3">

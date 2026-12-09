@@ -1,6 +1,6 @@
 // « Cadre image »: an AIO-screen-style tile showing the user's GIF / WebP / PNG / JPG (or a looping
 // preset) in a concentric glass frame. Files are copied by the backend into
-// %APPDATA%\taskbarglass\widget_media and served as wgmedia://; SQLite keeps only the settings (notes
+// %APPDATA%\lucent\widget_media and served as wgmedia://; SQLite keeps only the settings (notes
 // table, key `media-frame:<instance>`). The image is unmounted while the dock is hidden, so a GIF
 // costs no decoding and no memory behind a fullscreen app.
 
@@ -12,6 +12,7 @@ import { useHub } from "../engine/DataHub";
 import { useI18n, type TranslationKey } from "../i18n";
 import { errorMessage, ipc } from "../lib/ipc";
 import type { WidgetProps } from "../types/taskbarglass";
+import { isRtl } from "../lib/rtl";
 
 type Source = { kind: "file"; name: string } | { kind: "url"; url: string } | { kind: "preset"; id: PresetId } | null;
 type PresetId = "aurora" | "dusk" | "mono";
@@ -32,7 +33,7 @@ const PRESETS: Array<{ id: PresetId; label: TranslationKey }> = [
   { id: "dusk", label: "frame.preset.dusk" },
   { id: "mono", label: "frame.preset.mono" },
 ];
-const EXTENSIONS: Record<string, string> = { "image/gif": "gif", "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" };
+export const EXTENSIONS: Record<string, string> = { "image/gif": "gif", "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" };
 
 const noteKey = (instanceId: string) => `media-frame:${instanceId}`;
 
@@ -55,11 +56,46 @@ export function safeImageUrl(text: string): string | null {
   }
 }
 
-function FrameContent({ config }: { config: FrameConfig }) {
+/** GIF / WebP may be animated: every frame is decoded and kept while the image is on screen. */
+export const mayAnimate = (url: string) => /\.(gif|webp)(?:$|[?#])/i.test(url);
+
+/**
+ * First frame of `url` painted once into a canvas at the tile's pixel size; the decoded image is dropped
+ * right after, so no frame is decoded or cached while it shows. « Mode économie » uses it for animated images.
+ */
+export function StillFrame({ url, fit, ratio }: { url: string; fit: "cover" | "contain"; ratio: number }) {
+  const ref = useRef<HTMLCanvasElement | null>(null);
+  useEffect(() => {
+    const img = new Image();
+    img.onload = () => {
+      const canvas = ref.current;
+      const ctx = canvas?.getContext("2d");
+      if (!canvas || !ctx || !img.naturalWidth || !img.naturalHeight) return;
+      const box = canvas.getBoundingClientRect();
+      canvas.width = Math.max(1, Math.round(box.width * devicePixelRatio));
+      canvas.height = Math.max(1, Math.round(box.height * devicePixelRatio));
+      const pick = fit === "cover" ? Math.max : Math.min;
+      const scale = pick(canvas.width / img.naturalWidth, canvas.height / img.naturalHeight);
+      const w = img.naturalWidth * scale;
+      const h = img.naturalHeight * scale;
+      ctx.drawImage(img, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+      img.src = "";
+    };
+    img.src = url;
+    return () => {
+      img.onload = null;
+      img.src = "";
+    };
+  }, [url, fit, ratio]);
+  return <canvas ref={ref} aria-hidden className="absolute inset-0 h-full w-full" />;
+}
+
+function FrameContent({ config, still, ratio }: { config: FrameConfig; still: boolean; ratio: number }) {
   const src = config.source;
   if (!src) return <ImagePlus size={16} strokeWidth={2.2} className="lb-muted" />;
-  if (src.kind === "preset") return <div aria-hidden className={`lb-frame-preset lb-frame-${src.id} absolute inset-0`} />;
+  if (src.kind === "preset") return <div aria-hidden className={`lb-frame-preset lb-frame-${src.id}`} />;
   const url = src.kind === "file" ? convertFileSrc(src.name, "wgmedia") : src.url;
+  if (still && mayAnimate(url)) return <StillFrame url={url} fit={config.fit} ratio={ratio} />;
   return <img src={url} alt="" draggable={false} className="absolute inset-0 h-full w-full" style={{ objectFit: config.fit }} />;
 }
 
@@ -74,6 +110,9 @@ export function MediaFrameWidget({ instance, preview }: WidgetProps) {
   const [error, setError] = useState<string | null>(null);
   const [liveRatio, setLiveRatio] = useState<number | null>(null);
   const hidden = useHub((s) => s.fullscreen);
+  // « Mode économie »: an animated image plays only under the pointer.
+  const eco = useHub((s) => s.settings?.ecoMode === true);
+  const [hover, setHover] = useState(false);
 
   useEffect(() => {
     if (preview) return;
@@ -119,11 +158,16 @@ export function MediaFrameWidget({ instance, preview }: WidgetProps) {
     if (!tile) return;
     const handle = e.currentTarget;
     handle.setPointerCapture(e.pointerId);
+    // Side dock: the tile runs down the column, so the bottom edge resizes it (same ratio: length / thickness).
+    const vertical = tile.closest('[data-orient="vertical"]') !== null;
     const { width, height } = tile.getBoundingClientRect();
-    const startX = e.clientX;
-    let next = width / height;
+    const [length, thickness] = vertical ? [height, width] : [width, height];
+    const start = vertical ? e.clientY : e.clientX;
+    let next = length / thickness;
     const move = (ev: PointerEvent) => {
-      next = Math.min(MAX_RATIO, Math.max(MIN_RATIO, (width + ev.clientX - startX) / height));
+      // The handle sits on the end edge: in RTL that is the left one, so dragging left grows the tile.
+      const delta = (vertical ? ev.clientY : ev.clientX) - start;
+      next = Math.min(MAX_RATIO, Math.max(MIN_RATIO, (length + (!vertical && isRtl() ? -delta : delta)) / thickness));
       setLiveRatio(next);
     };
     const up = () => {
@@ -148,11 +192,13 @@ export function MediaFrameWidget({ instance, preview }: WidgetProps) {
         aria-label={t("widget.media-frame.name")}
         title={t("widget.media-frame.name")}
         className="lb-card lb-frame lb-focus relative flex shrink-0 cursor-pointer items-center justify-center overflow-hidden"
-        style={{ width: side, height: "calc(var(--lb-height) - 2 * var(--lb-padding))" }}
+        style={{ width: side, height: "calc(var(--lb-height) - 2 * var(--lb-padding))", ["--frame-ratio" as string]: ratio }}
         onClick={() => !preview && setOpen((o) => !o)}
+        onPointerEnter={() => setHover(true)}
+        onPointerLeave={() => setHover(false)}
         onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && !preview && setOpen((o) => !o)}
       >
-        {!hidden && <FrameContent config={preview ? DEFAULT : config} />}
+        {!hidden && <FrameContent config={preview ? DEFAULT : config} still={eco && !hover} ratio={ratio} />}
         {!preview && (
           <div
             aria-hidden
@@ -210,7 +256,7 @@ export function MediaFrameWidget({ instance, preview }: WidgetProps) {
             const active = config.source?.kind === "preset" && config.source.id === p.id;
             return (
               <button key={p.id} className="lb-focus relative h-9 flex-1 overflow-hidden rounded-[8px] border-none" aria-pressed={active} title={t(p.label)} onClick={() => pickSource({ kind: "preset", id: p.id })} style={{ outline: active ? "2px solid var(--lb-accent)" : "none" }}>
-                <span aria-hidden className={`lb-frame-preset lb-frame-${p.id} absolute inset-0`} />
+                <span aria-hidden className={`lb-frame-preset lb-frame-${p.id}`} />
                 <span className="relative text-[10.5px] font-semibold text-white" style={{ textShadow: "0 1px 2px rgb(0 0 0 / 0.6)" }}>{t(p.label)}</span>
               </button>
             );

@@ -223,7 +223,7 @@ export function MotionVideoStudio() {
         ctx.fillText("BIENVENUE DANS LE FUTUR", WIDTH / 2, textY + 160);
         ctx.restore();
 
-        // Taskbar Glass dock rising from bottom with spring
+        // Lucent dock rising from bottom with spring
         const dockY = HEIGHT - 320 + (1 - springSnap) * 500;
         drawDockCapsule(ctx, WIDTH / 2, dockY, 820, 120, 60, t, 1.0, 0);
       }
@@ -438,14 +438,14 @@ export function MotionVideoStudio() {
       ctx.fillStyle = haloGrad;
       ctx.fillRect(0, 300, WIDTH, 900);
 
-      // Official Taskbar Glass Icon
+      // Official Lucent Icon
       ctx.save();
       ctx.translate(WIDTH / 2, 760);
       const scaleLogo = 0.8 + springLogo * 0.2;
       ctx.scale(scaleLogo, scaleLogo);
 
       // Icon Glass Tile
-      drawTaskbarGlassIcon(ctx, 0, 0, 260, t5);
+      drawLucentIcon(ctx, 0, 0, 260, t5);
       ctx.restore();
 
       // Brand Typography
@@ -457,7 +457,7 @@ export function MotionVideoStudio() {
       ctx.letterSpacing = "-2px";
       ctx.shadowColor = "rgba(0, 0, 0, 0.9)";
       ctx.shadowBlur = 30;
-      ctx.fillText("Taskbar Glass", WIDTH / 2, 1070);
+      ctx.fillText("Lucent", WIDTH / 2, 1070);
 
       ctx.font = "500 38px 'Inter', -apple-system, sans-serif";
       ctx.fillStyle = `rgba(214, 216, 222, ${textAlpha5 * 0.9})`;
@@ -558,14 +558,6 @@ export function MotionVideoStudio() {
         ? "video/webm;codecs=vp9"
         : "video/webm";
 
-    // Resolve the 2D context before starting the recorder: a null ctx after recorder.start()
-    // would leave the recorder running and isRecording stuck true.
-    const ctx = canvas.getContext("2d");
-    if (!ctx) {
-      setIsRecording(false);
-      return;
-    }
-
     const recorder = new MediaRecorder(stream, {
       mimeType,
       videoBitsPerSecond: 25_000_000, // 25 Mbps high-fidelity 4K bitrate
@@ -581,7 +573,7 @@ export function MotionVideoStudio() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `Taskbar Glass-TikTok-Apple-Ad-${Date.now()}.${mimeType.includes("mp4") ? "mp4" : "webm"}`;
+      a.download = `Lucent-TikTok-Apple-Ad-${Date.now()}.${mimeType.includes("mp4") ? "mp4" : "webm"}`;
       a.click();
       URL.revokeObjectURL(url);
       setIsRecording(false);
@@ -590,24 +582,20 @@ export function MotionVideoStudio() {
 
     recorder.start();
 
-    // Drive the export by the wall clock, not a fixed 12 ms sleep: MediaRecorder captures in
-    // real time, so drawing all frames at a fixed 12 ms cadence collapsed a 15 s clip into
-    // ~10.8 s (sped-up content). Frame f is painted when its timestamp arrives.
+    // Render frame by frame deterministically for 100% smooth 60 FPS
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
     const frameStep = 1 / FPS;
-    const startT = performance.now();
-    try {
-      for (let f = 0; f <= TOTAL_FRAMES; f++) {
-        const t = f * frameStep;
-        const due = startT + t * 1000;
-        const wait = due - performance.now();
-        if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
-        renderFrame(ctx, t);
-        setRecordProgress(Math.round((f / TOTAL_FRAMES) * 100));
-      }
-    } finally {
-      // Always stop even if a frame render throws, so the recorder never leaks.
-      if (recorder.state !== "inactive") recorder.stop();
+    for (let f = 0; f <= TOTAL_FRAMES; f++) {
+      const t = f * frameStep;
+      renderFrame(ctx, t);
+      setRecordProgress(Math.round((f / TOTAL_FRAMES) * 100));
+      // Give browser time to process the frame
+      await new Promise((resolve) => setTimeout(resolve, 12));
     }
+
+    recorder.stop();
   };
 
   return (
@@ -619,7 +607,7 @@ export function MotionVideoStudio() {
             <Sparkles className="h-5 w-5 text-black" />
           </div>
           <div>
-            <h1 className="text-sm font-semibold tracking-tight">Taskbar Glass Motion Studio</h1>
+            <h1 className="text-sm font-semibold tracking-tight">Lucent Motion Studio</h1>
             <p className="text-[11px] text-white/50">TikTok 15s Product Reveal · 1080×1920 @ 60 FPS</p>
           </div>
         </div>
@@ -715,7 +703,7 @@ export function MotionVideoStudio() {
               }}
               className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/10 transition hover:bg-white/20"
             >
-              {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4 ml-0.5" />}
+              {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4 ms-0.5" />}
             </button>
 
             <button
@@ -932,7 +920,11 @@ function drawDockWithWidgets(
   });
 }
 
-function drawTaskbarGlassIcon(
+// The real logo file, so the promo never drifts from the app icon.
+const brandIcon = new Image();
+brandIcon.src = "/favicon.svg";
+
+function drawLucentIcon(
   ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,
@@ -945,47 +937,13 @@ function drawTaskbarGlassIcon(
   const half = size / 2;
   const r = size * 0.22;
 
-  // Glass Tile base
-  const tileGrad = ctx.createLinearGradient(0, -half, 0, half);
-  tileGrad.addColorStop(0, "#26282e");
-  tileGrad.addColorStop(1, "#141519");
-
-  ctx.fillStyle = tileGrad;
   ctx.shadowColor = "rgba(0, 0, 0, 0.8)";
   ctx.shadowBlur = 40;
+  if (brandIcon.complete) ctx.drawImage(brandIcon, -half, -half, size, size);
+  ctx.shadowColor = "transparent";
   ctx.beginPath();
   ctx.roundRect(-half, -half, size, size, r);
-  ctx.fill();
-
-  // Glass Rim stroke
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.2)";
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.roundRect(-half, -half, size, size, r);
-  ctx.stroke();
-
-  // The 4 Windows-inspired glass frosted tiles
-  const tileSize = size * 0.35;
-  const gap = size * 0.08;
-
-  const positions = [
-    { x: -gap / 2 - tileSize, y: -gap / 2 - tileSize },
-    { x: gap / 2, y: -gap / 2 - tileSize },
-    { x: -gap / 2 - tileSize, y: gap / 2 },
-    { x: gap / 2, y: gap / 2 },
-  ];
-
-  positions.forEach((pos) => {
-    const frost = ctx.createLinearGradient(pos.x, pos.y, pos.x, pos.y + tileSize);
-    frost.addColorStop(0, "#f4f5f7");
-    frost.addColorStop(0.55, "#d6d8de");
-    frost.addColorStop(1, "#a9adb6");
-
-    ctx.fillStyle = frost;
-    ctx.beginPath();
-    ctx.roundRect(pos.x, pos.y, tileSize, tileSize, tileSize * 0.25);
-    ctx.fill();
-  });
+  ctx.clip();
 
   // Diagonal specular light sheen sweeping across
   const sweep = ((tProgress * 2.0) % 1.5) - 0.25;

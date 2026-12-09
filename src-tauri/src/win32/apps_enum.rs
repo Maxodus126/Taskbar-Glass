@@ -36,7 +36,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetForegroundWindow, ShowWindow, SwitchToThisWindow, WM_GETICON, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
     WS_EX_TOOLWINDOW,
 };
-use std::collections::HashMap;
 use windows::core::{BOOL, PCWSTR};
 
 use super::{from_wide, sentinel, wide};
@@ -51,6 +50,9 @@ pub struct AppEntry {
     pub exe_path: Option<String>,
     pub icon_key: String,
     pub pinned_path: Option<String>,
+    /// What Open / New window / Pin launch: the pin, the exe, or `shell:AppsFolder\<AUMID>` for a web app. None when
+    /// nothing can start it again (a web app with no Start entry).
+    pub launch_path: Option<String>,
     pub windows: Vec<AppWindow>,
     pub is_active: bool,
 }
@@ -68,6 +70,10 @@ pub(crate) struct RawWindow {
     pub hwnd: HWND,
     pub title: String,
     pub exe: String,
+    /// AUMID of a packaged (Store / MSIX) process: its exe carries no usable icon, the AppsFolder entry does.
+    pub aumid: Option<String>,
+    /// The window's own AUMID when it is a web app inside a browser process (`own_app_id`): its own dock entry.
+    pub app_id: Option<String>,
 }
 
 /// One Taskbar Glass pin, in dock order. Persisted as JSON in `kv.pinned_apps`.
@@ -125,7 +131,7 @@ struct PinnedShortcut {
     target: Option<String>,
 }
 
-/// Successful icon extractions only — failures are retried on the next request. Bounded: a long
+/// Successful icon extractions only; failures are retried on the next request. Bounded: a long
 /// session sees many short-lived windows, and each PNG data URL is several KB.
 pub const ICON_CACHE_CAPACITY: usize = 64;
 static ICON_CACHE: Lazy<Mutex<LruCache<String>>> = Lazy::new(|| Mutex::new(LruCache::new(ICON_CACHE_CAPACITY)));
@@ -174,30 +180,6 @@ pub fn process_image_path(pid: u32) -> Option<String> {
         ok.ok()?;
         Some(String::from_utf16_lossy(&buf[..len as usize]))
     }
-}
-
-// Per-pid exe cache for one `enumerate_windows` pass. Reopening a process handle per window is
-// the single most expensive syscall in `list_apps`; a browser with 30 windows would otherwise pay
-// it 30× per enumeration, and enumeration runs on every foreground change + every 1.5 s.
-thread_local! {
-    static EXE_CACHE: std::cell::RefCell<HashMap<u32, Option<String>>> =
-        std::cell::RefCell::new(HashMap::new());
-}
-
-fn process_image_path_cached(pid: u32) -> Option<String> {
-    EXE_CACHE.with(|cache| {
-        if let Some(hit) = cache.borrow().get(&pid) {
-            return hit.clone();
-        }
-        let path = process_image_path(pid);
-        cache.borrow_mut().insert(pid, path.clone());
-        path
-    })
-}
-
-/// Clear the per-pid exe cache between enumeration passes (pids are recycled quickly on Windows).
-fn reset_exe_cache() {
-    EXE_CACHE.with(|cache| cache.borrow_mut().clear());
 }
 
 pub fn window_pid(hwnd: HWND) -> u32 {
@@ -259,12 +241,63 @@ unsafe extern "system" fn enum_child_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
 }
 
 /// UWP apps are hosted by ApplicationFrameHost.exe; the real process owns a child CoreWindow.
-fn resolve_uwp_exe(hwnd: HWND, host_pid: u32) -> Option<String> {
+fn resolve_uwp_pid(hwnd: HWND, host_pid: u32) -> Option<u32> {
     let mut state: (u32, Option<u32>) = (host_pid, None);
     unsafe {
         let _ = EnumChildWindows(Some(hwnd), Some(enum_child_proc), LPARAM(&mut state as *mut _ as isize));
     }
-    state.1.and_then(process_image_path)
+    state.1
+}
+
+/// Application User Model ID of a packaged process (None for classic desktop apps). Windows 8+.
+fn process_aumid(pid: u32) -> Option<String> {
+    use windows::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
+    use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut len = 0u32;
+        let first = GetApplicationUserModelId(handle, &mut len, None);
+        let out = if first == ERROR_INSUFFICIENT_BUFFER && len > 0 {
+            let mut buf = vec![0u16; len as usize];
+            if GetApplicationUserModelId(handle, &mut len, Some(windows::core::PWSTR(buf.as_mut_ptr()))).is_ok() {
+                Some(from_wide(&buf))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let _ = CloseHandle(handle);
+        out.filter(|s| !s.is_empty())
+    }
+}
+
+/// PKEY_AppUserModel_ID, the AUMID a window may set for itself (Windows' taskbar groups by it first).
+const PKEY_APP_USER_MODEL_ID: windows::Win32::Foundation::PROPERTYKEY =
+    windows::Win32::Foundation::PROPERTYKEY { fmtid: windows::core::GUID::from_u128(0x9f4c2855_9f79_4b39_a8d0_e1d42de1d5f3), pid: 5 };
+
+/// The AUMID a window set for itself, e.g. `Chrome._crx_<id>` for a Chromium web app. Needs COM on this thread.
+fn window_aumid(hwnd: HWND) -> Option<String> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
+    use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
+    unsafe {
+        let store: IPropertyStore = SHGetPropertyStoreForWindow(hwnd).ok()?;
+        let value = store.GetValue(&PKEY_APP_USER_MODEL_ID).ok()?;
+        let text = PropVariantToStringAlloc(&value).ok()?;
+        let id = text.to_string().unwrap_or_default();
+        CoTaskMemFree(Some(text.0 as *const core::ffi::c_void));
+        Some(id).filter(|s| !s.is_empty())
+    }
+}
+
+/// A window's own app identity when it is not its process's: a web app (PWA) drawn by a browser process, as
+/// `<Browser>._crx_<id>` (installed from the browser) or the `Package!App` of one installed from the Store. Windows'
+/// taskbar shows those as apps of their own; a browser's ordinary windows (`Chrome`, `MSEdge…`) carry neither marker.
+pub(crate) fn own_app_id(window: Option<String>, process: Option<&str>) -> Option<String> {
+    let id = window?;
+    let app = id.contains("_crx_") || id.contains('!');
+    (app && !process.is_some_and(|p| p.eq_ignore_ascii_case(&id))).then_some(id)
 }
 
 unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
@@ -276,26 +309,59 @@ unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> BOOL 
     if pid == unsafe { GetCurrentProcessId() } {
         return BOOL(1);
     }
-    let mut exe = process_image_path_cached(pid).unwrap_or_default();
+    let mut pid = pid;
+    let mut exe = process_image_path(pid).unwrap_or_default();
     if exe.to_ascii_lowercase().ends_with("applicationframehost.exe") {
-        if let Some(real) = resolve_uwp_exe(hwnd, pid) {
-            exe = real;
+        if let Some(real_pid) = resolve_uwp_pid(hwnd, pid) {
+            if let Some(real) = process_image_path(real_pid) {
+                exe = real;
+                pid = real_pid;
+            }
         }
     }
-    out.push(RawWindow { hwnd, title: window_title(hwnd), exe });
+    let aumid = process_aumid(pid);
+    let app_id = own_app_id(window_aumid(hwnd), aumid.as_deref());
+    out.push(RawWindow { hwnd, title: window_title(hwnd), exe, aumid, app_id });
     BOOL(1)
 }
 
 pub(crate) fn enumerate_windows() -> Vec<RawWindow> {
-    // EnumWindows callbacks run synchronously on this thread, so clearing the pass-local cache
-    // here — before any callback uses it — keeps it correct: a pid seen in an earlier pass on
-    // the same thread can never leak into this one.
-    reset_exe_cache();
+    use windows::Win32::System::Com::COINIT_MULTITHREADED;
     let mut out: Vec<RawWindow> = Vec::new();
     unsafe {
+        // `window_aumid` needs COM; a thread that already has an apartment keeps it (RPC_E_CHANGED_MODE).
+        let com = CoInitializeEx(None, COINIT_MULTITHREADED);
         let _ = EnumWindows(Some(enum_windows_proc), LPARAM(&mut out as *mut _ as isize));
+        if com.is_ok() {
+            CoUninitialize();
+        }
     }
     out
+}
+
+static START_NAMES: Lazy<Mutex<LruCache<String>>> = Lazy::new(|| Mutex::new(LruCache::new(32)));
+
+/// Start's name for an AUMID (`Chrome._crx_<id>` -> "TikTok"), None when Start has no such app. Cached, misses too.
+fn start_name(aumid: &str) -> Option<String> {
+    if let Some(hit) = START_NAMES.lock().get(aumid) {
+        return Some(hit).filter(|n| !n.is_empty());
+    }
+    let path = format!("{}{aumid}", super::app_search::APPS_FOLDER_PREFIX);
+    // None: the shell thread did not answer in time, so nothing is cached.
+    let name = with_com(move || {
+        use windows::Win32::UI::Shell::{IShellItem, SHCreateItemFromParsingName, SIGDN_NORMALDISPLAY};
+        let wpath = wide(&path);
+        let item: IShellItem = unsafe { SHCreateItemFromParsingName(PCWSTR(wpath.as_ptr()), None) }.ok()?;
+        super::app_search::shell_display_name(&item, SIGDN_NORMALDISPLAY)
+    })?;
+    START_NAMES.lock().insert(aumid.to_string(), name.clone().unwrap_or_default());
+    name
+}
+
+/// A web app id (`own_app_id`) that Start lists: launchable as `shell:AppsFolder\<id>` although the launcher index
+/// lists its Start shortcut under the same name instead.
+pub fn web_app_in_start(aumid: &str) -> bool {
+    aumid.contains("_crx_") && start_name(aumid).is_some()
 }
 
 fn pinned_dir() -> Option<PathBuf> {
@@ -305,6 +371,11 @@ fn pinned_dir() -> Option<PathBuf> {
 }
 
 pub(crate) fn resolve_shortcut(path: &Path) -> Option<String> {
+    shortcut_target_and_args(path).map(|(target, _)| target)
+}
+
+/// Target and arguments of a `.lnk` (a browser shortcut may carry `--profile-directory="Profile 1"`).
+fn shortcut_target_and_args(path: &Path) -> Option<(String, String)> {
     unsafe {
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
         let persist: IPersistFile = windows::core::Interface::cast(&link).ok()?;
@@ -313,7 +384,9 @@ pub(crate) fn resolve_shortcut(path: &Path) -> Option<String> {
         let mut buf = vec![0u16; 1024];
         link.GetPath(&mut buf, std::ptr::null_mut(), 0).ok()?;
         let target = from_wide(&buf);
-        if target.is_empty() { None } else { Some(target) }
+        let mut args = vec![0u16; 2048];
+        let _ = link.GetArguments(&mut args);
+        if target.is_empty() { None } else { Some((target, from_wide(&args))) }
     }
 }
 
@@ -474,14 +547,12 @@ pub fn list_apps() -> Vec<AppEntry> {
     let mut out = Vec::new();
 
     for pin in pins() {
-        let target_lower = pin.exe.as_ref().map(|t| t.to_ascii_lowercase());
+        let pin_aumid = pin.target.strip_prefix(super::app_search::APPS_FOLDER_PREFIX);
         let mut windows = Vec::new();
-        if let Some(target) = &target_lower {
-            for (i, w) in raw.iter().enumerate() {
-                if !used[i] && w.exe.to_ascii_lowercase() == *target {
-                    used[i] = true;
-                    windows.push(to_window(w));
-                }
+        for (i, w) in raw.iter().enumerate() {
+            if !used[i] && pin_claims(pin.exe.as_deref(), pin_aumid, w) {
+                used[i] = true;
+                windows.push(to_window(w));
             }
         }
         let is_active = windows.iter().any(|w| w.is_active);
@@ -490,6 +561,7 @@ pub fn list_apps() -> Vec<AppEntry> {
             name: pin.name,
             exe_path: pin.exe,
             icon_key: pin.icon_key,
+            launch_path: Some(pin.target.clone()),
             pinned_path: Some(pin.target),
             windows,
             is_active,
@@ -501,7 +573,11 @@ pub fn list_apps() -> Vec<AppEntry> {
         if used[i] {
             continue;
         }
-        let key = if w.exe.is_empty() { format!("hwnd:{}", w.hwnd.0 as i64) } else { w.exe.to_ascii_lowercase() };
+        let key = match (&w.app_id, w.exe.is_empty()) {
+            (Some(id), _) => format!("{}{id}", super::app_search::APPS_FOLDER_PREFIX).to_ascii_lowercase(),
+            (None, true) => format!("hwnd:{}", w.hwnd.0 as i64),
+            (None, false) => w.exe.to_ascii_lowercase(),
+        };
         match groups.iter_mut().find(|(k, _)| *k == key) {
             Some((_, idx)) => idx.push(i),
             None => groups.push((key, vec![i])),
@@ -512,17 +588,39 @@ pub fn list_apps() -> Vec<AppEntry> {
         let first = &raw[indices[0]];
         let windows: Vec<AppWindow> = indices.iter().map(|&i| to_window(&raw[i])).collect();
         let is_active = windows.iter().any(|w| w.is_active);
-        out.push(AppEntry {
-            id: key,
-            name: display_name(&first.exe, &first.title),
-            exe_path: if first.exe.is_empty() { None } else { Some(first.exe.clone()) },
-            icon_key: if first.exe.is_empty() { format!("hwnd:{}", first.hwnd.0 as i64) } else { first.exe.clone() },
-            pinned_path: None,
-            windows,
-            is_active,
-        });
+        let exe_path = if first.exe.is_empty() { None } else { Some(first.exe.clone()) };
+        let (name, icon_key, launch_path) = match &first.app_id {
+            Some(id) => {
+                let entry = format!("{}{id}", super::app_search::APPS_FOLDER_PREFIX);
+                match start_name(id) {
+                    Some(name) => (name, entry.clone(), Some(entry)),
+                    // Not in Start: the window's own icon and title, and nothing to launch (its browser would open).
+                    None => (first.title.clone(), format!("hwnd:{}", first.hwnd.0 as i64), None),
+                }
+            }
+            None => (
+                display_name(&first.exe, &first.title),
+                match (&first.aumid, first.exe.is_empty()) {
+                    (Some(aumid), _) => format!("{}{aumid}", super::app_search::APPS_FOLDER_PREFIX),
+                    (None, true) => format!("hwnd:{}", first.hwnd.0 as i64),
+                    (None, false) => first.exe.clone(),
+                },
+                exe_path.clone(),
+            ),
+        };
+        out.push(AppEntry { id: key, name, exe_path, icon_key, pinned_path: None, launch_path, windows, is_active });
     }
     out
+}
+
+/// A pin collects the windows of its executable, or of its AUMID for a `shell:AppsFolder` pin (Store apps, web apps).
+/// A web app window belongs to its own pin only, never to its browser's.
+fn pin_claims(pin_exe: Option<&str>, pin_aumid: Option<&str>, w: &RawWindow) -> bool {
+    let aumid_is = |id: Option<&str>| matches!((pin_aumid, id), (Some(a), Some(b)) if a.eq_ignore_ascii_case(b));
+    match w.app_id.as_deref() {
+        Some(id) => aumid_is(Some(id)),
+        None => pin_exe.is_some_and(|e| e.eq_ignore_ascii_case(&w.exe)) || aumid_is(w.aumid.as_deref()),
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -868,6 +966,15 @@ pub fn icon_data_url(key: &str) -> Option<String> {
 // Actions
 // ---------------------------------------------------------------------------------------------
 
+/// Pointer down on a dock icon: when the click will minimize (the window is the foreground one),
+/// the genie snapshot starts now instead of on release.
+pub fn genie_prepare(hwnd_raw: i64) {
+    let hwnd = HWND(hwnd_raw as isize as *mut core::ffi::c_void);
+    if sentinel::last_external_foreground() == hwnd.0 as isize && unsafe { !IsIconic(hwnd).as_bool() } {
+        super::genie::prepare(hwnd);
+    }
+}
+
 /// Taskbar semantics: focused -> minimize, minimized -> restore + focus, background -> focus.
 /// With `icon` (the dock icon's screen rect), minimize / restore run the genie animation.
 pub fn activate_window(hwnd_raw: i64, icon: Option<[i32; 4]>) -> Result<(), String> {
@@ -916,6 +1023,192 @@ pub fn focus(hwnd: HWND) {
 pub fn launch(target: &str) -> Result<(), String> {
     let target = target.to_string();
     on_launch_thread(move || launch_on_sta(&target))
+}
+
+/// The switch that makes a running browser open a new window instead of focusing its last one: `--new-window` for the
+/// Chromium family, `-new-window` for the Firefox family. None for any other app.
+pub fn new_window_flag(exe: &str) -> Option<&'static str> {
+    let name = Path::new(exe).file_name()?.to_str()?.to_ascii_lowercase();
+    match name.as_str() {
+        "chrome.exe" | "msedge.exe" | "brave.exe" | "opera.exe" | "vivaldi.exe" | "arc.exe" | "chromium.exe" | "thorium.exe" | "yandex.exe" => Some("--new-window"),
+        "firefox.exe" | "librewolf.exe" | "waterfox.exe" | "floorp.exe" | "zen.exe" => Some("-new-window"),
+        _ => None,
+    }
+}
+
+/// « Nouvelle fenêtre » on a running app: never surfaces the open window (`launch` does). A browser gets its new-window
+/// switch, after the arguments of its pinned shortcut (the profile it opens); any other app is started again, and a
+/// single-instance one shows its own window through its usual hand-off. `target` is validated by the caller.
+pub fn launch_new_window(target: &str) -> Result<(), String> {
+    let target = target.to_string();
+    on_launch_thread(move || {
+        unsafe {
+            let _ = AllowSetForegroundWindow(ASFW_ANY);
+        }
+        if let Some(aumid) = target.strip_prefix(super::app_search::APPS_FOLDER_PREFIX) {
+            if let Some(exe) = known_folder_exe(aumid) {
+                return shell_open(&exe, new_window_flag(&exe));
+            }
+            return activate_packaged(aumid).map(drop).or_else(|_| shell_open("explorer.exe", Some(&target)));
+        }
+        if is_shortcut(&target) {
+            if let Some((exe, args)) = shortcut_target_and_args(Path::new(&target)) {
+                if let Some(flag) = new_window_flag(&exe) {
+                    return shell_open(&exe, Some(&with_flag(&args, flag)));
+                }
+            }
+            return shell_open(&target, None);
+        }
+        shell_open(&target, new_window_flag(&target))
+    })
+}
+
+/// A shortcut's own arguments, then the new-window switch (once).
+fn with_flag(args: &str, flag: &str) -> String {
+    let args = args.trim();
+    if args.split_whitespace().any(|a| a == flag) {
+        args.to_string()
+    } else if args.is_empty() {
+        flag.to_string()
+    } else {
+        format!("{args} {flag}")
+    }
+}
+
+/// « Exécuter en tant qu'administrateur »: the `runas` verb (Windows shows its UAC prompt). `.exe` / `.lnk` targets,
+/// and Start entries of desktop apps (run through their executable); Store apps and web apps cannot be elevated.
+/// `target` is validated by the caller.
+pub fn launch_elevated(target: &str) -> Result<(), String> {
+    let target = target.to_string();
+    on_launch_thread(move || {
+        unsafe {
+            let _ = AllowSetForegroundWindow(ASFW_ANY);
+        }
+        let file = if target.starts_with(super::app_search::APPS_FOLDER_PREFIX) {
+            desktop_exe(&target).ok_or("Store apps cannot run as administrator")?
+        } else {
+            target
+        };
+        shell_exec("runas", &file, None, SW_SHOWNORMAL)
+    })
+}
+
+/// Runs an app's uninstaller (`uninstall::uninstall`), elevated for a machine-wide install. Brought to the
+/// front like any launch: the dock never activates, so its prompts would otherwise open behind the user's app.
+pub fn run_uninstaller(file: String, args: String, elevate: bool) -> Result<(), String> {
+    on_launch_thread(move || {
+        unsafe {
+            let _ = AllowSetForegroundWindow(ASFW_ANY);
+        }
+        shell_exec(if elevate { "runas" } else { "open" }, &file, (!args.is_empty()).then_some(args.as_str()), SW_SHOWNORMAL)
+    })
+}
+
+/// PKEY_Link_TargetParsingPath: the file a Start entry runs.
+const PKEY_LINK_TARGET_PARSING_PATH: windows::Win32::Foundation::PROPERTYKEY =
+    windows::Win32::Foundation::PROPERTYKEY { fmtid: windows::core::GUID::from_u128(0xb9b4b3fc_2b51_4a42_b5d8_324146afcf25), pid: 2 };
+
+/// The desktop executable behind a launch target: a `.lnk`'s target, an `.exe`, or the program a Start entry
+/// (`shell:AppsFolder\Chrome`) runs. None for Store apps (WindowsApps) and web apps. Needs COM on this thread.
+fn desktop_exe(target: &str) -> Option<String> {
+    let Some(aumid) = target.strip_prefix(super::app_search::APPS_FOLDER_PREFIX) else {
+        return if is_shortcut(target) {
+            resolve_shortcut(Path::new(target))
+        } else {
+            target.to_ascii_lowercase().ends_with(".exe").then(|| target.to_string())
+        };
+    };
+    if aumid.contains("_crx_") || aumid.contains('!') {
+        return None;
+    }
+    known_folder_exe(aumid).or_else(|| {
+        use windows::Win32::System::Com::CoTaskMemFree;
+        use windows::Win32::UI::Shell::{IShellItem2, SHCreateItemFromParsingName};
+        let wpath = wide(target);
+        let exe = unsafe {
+            let item: IShellItem2 = SHCreateItemFromParsingName(PCWSTR(wpath.as_ptr()), None).ok()?;
+            let text = item.GetString(&PKEY_LINK_TARGET_PARSING_PATH).ok()?;
+            let s = text.to_string().ok();
+            CoTaskMemFree(Some(text.0 as *const core::ffi::c_void));
+            s?
+        };
+        let lower = exe.to_ascii_lowercase();
+        (lower.ends_with(".exe") && !lower.contains(r"\windowsapps\") && Path::new(&exe).exists()).then_some(exe)
+    })
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct BrowserProfile {
+    /// Folder under the browser's « User Data » (`Default`, `Profile 1`…), passed as `--profile-directory`.
+    pub dir: String,
+    pub name: String,
+}
+
+/// « User Data » folder of a Chromium browser, which lists its profiles. None for any other app.
+fn browser_user_data(exe: &str) -> Option<PathBuf> {
+    let lower = exe.to_ascii_lowercase();
+    let rel = match Path::new(&lower).file_name()?.to_str()? {
+        "chrome.exe" if lower.contains("chrome sxs") => r"Google\Chrome SxS\User Data",
+        "chrome.exe" if lower.contains("chrome beta") => r"Google\Chrome Beta\User Data",
+        "chrome.exe" => r"Google\Chrome\User Data",
+        "msedge.exe" => r"Microsoft\Edge\User Data",
+        "brave.exe" => r"BraveSoftware\Brave-Browser\User Data",
+        _ => return None,
+    };
+    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(rel))
+}
+
+/// Profiles from the browser's `Local State` (`profile.info_cache`), sorted by name.
+fn parse_profiles(local_state: &str) -> Vec<BrowserProfile> {
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(local_state) else { return Vec::new() };
+    let Some(cache) = json.pointer("/profile/info_cache").and_then(|c| c.as_object()) else { return Vec::new() };
+    let mut out: Vec<BrowserProfile> = cache
+        .iter()
+        // The folder goes into a quoted command-line argument.
+        .filter(|(dir, _)| !dir.is_empty() && !dir.contains('"'))
+        .map(|(dir, info)| BrowserProfile {
+            dir: dir.clone(),
+            name: info.get("name").and_then(|n| n.as_str()).filter(|n| !n.trim().is_empty()).unwrap_or(dir).to_string(),
+        })
+        .collect();
+    out.sort_by_key(|p| p.name.to_lowercase());
+    out
+}
+
+/// A folder name no profile uses yet: the browser creates the profile on its first launch with it.
+fn next_profile_dir(user_data: &Path) -> String {
+    (1..).map(|n| format!("Profile {n}")).find(|d| !user_data.join(d).exists()).unwrap_or_default()
+}
+
+/// The profiles of the browser behind `target` (empty for any other app). `target` is validated by the caller.
+pub fn browser_profiles(target: &str) -> Vec<BrowserProfile> {
+    let target = target.to_string();
+    let Some(Some(exe)) = with_com(move || desktop_exe(&target)) else { return Vec::new() };
+    browser_user_data(&exe)
+        .and_then(|d| std::fs::read_to_string(d.join("Local State")).ok())
+        .map(|s| parse_profiles(&s))
+        .unwrap_or_default()
+}
+
+/// Opens a window of the browser behind `target` in one of its profiles, or in a new profile when `profile` is None
+/// (the browser then asks which account to sign in with). `target` is validated by the caller.
+pub fn launch_browser_profile(target: &str, profile: Option<String>) -> Result<(), String> {
+    let target = target.to_string();
+    on_launch_thread(move || {
+        unsafe {
+            let _ = AllowSetForegroundWindow(ASFW_ANY);
+        }
+        let exe = desktop_exe(&target).ok_or("this app has no executable")?;
+        let data = browser_user_data(&exe).ok_or("this app has no browser profiles")?;
+        let dir = match profile {
+            Some(dir) => {
+                let local = std::fs::read_to_string(data.join("Local State")).unwrap_or_default();
+                parse_profiles(&local).into_iter().find(|p| p.dir == dir).ok_or("this profile no longer exists")?.dir
+            }
+            None => next_profile_dir(&data),
+        };
+        shell_open(&exe, Some(&format!("--profile-directory=\"{dir}\" --new-window")))
+    })
 }
 
 /// Files dropped on a dock icon: open them with that app (macOS dock semantics). `target` and
@@ -990,7 +1283,7 @@ const LAUNCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 fn launch_on_sta(target: &str) -> Result<(), String> {
     // The click on the dock was the last input, so this process may set the foreground: pass that
     // right on. The dock is never activated, and a consent prompt or window requested from the
-    // background only flashes a button on the (hidden) taskbar — the "nothing happens" launch bug.
+    // background only flashes a button on the (hidden) taskbar: the "nothing happens" launch bug.
     unsafe {
         let _ = AllowSetForegroundWindow(ASFW_ANY);
     }
@@ -1052,7 +1345,8 @@ fn surface_existing(exe: &str) -> bool {
     if Path::new(exe).file_name().is_some_and(|n| n.eq_ignore_ascii_case("explorer.exe")) {
         return false;
     }
-    let Some(window) = enumerate_windows().into_iter().find(|w| w.exe.eq_ignore_ascii_case(exe)) else {
+    // A web app's window is not its browser's: opening the browser must not just focus the PWA.
+    let Some(window) = enumerate_windows().into_iter().find(|w| w.app_id.is_none() && w.exe.eq_ignore_ascii_case(exe)) else {
         return false;
     };
     unsafe {
@@ -1092,10 +1386,23 @@ pub fn shell_exec_sta(verb: &'static str, target: &'static str, args: Option<&'s
         .map_err(|_| "launch thread panicked".to_string())?
 }
 
+/// Folder of an absolute `.exe` path (None for bare names such as `explorer.exe`, URLs, shortcuts).
+pub fn working_dir(target: &str) -> Option<String> {
+    let path = Path::new(target);
+    let exe = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"));
+    if !exe || !path.is_absolute() {
+        return None;
+    }
+    path.parent().filter(|p| !p.as_os_str().is_empty()).map(|p| p.to_string_lossy().into_owned())
+}
+
 fn shell_exec(verb: &str, target: &str, args: Option<&str>, show: SHOW_WINDOW_CMD) -> Result<(), String> {
     let wverb = wide(verb);
     let wtarget = wide(target);
     let wargs = args.map(wide);
+    // Start in the program's own folder, like Explorer does: apps such as G-Helper only open their window when
+    // started from there (otherwise they assume an autostart and stay in the tray). `.lnk` keep their own folder.
+    let wdir = working_dir(target).map(|d| wide(&d));
     // FLAG_NO_UI: a missing target returns an error instead of a modal "Windows cannot find…" box that
     // stays hidden behind the (hidden) taskbar and pins this thread. The UAC prompt still shows.
     let mut info = SHELLEXECUTEINFOW {
@@ -1104,6 +1411,7 @@ fn shell_exec(verb: &str, target: &str, args: Option<&str>, show: SHOW_WINDOW_CM
         lpVerb: PCWSTR(wverb.as_ptr()),
         lpFile: PCWSTR(wtarget.as_ptr()),
         lpParameters: wargs.as_ref().map(|a| PCWSTR(a.as_ptr())).unwrap_or(PCWSTR::null()),
+        lpDirectory: wdir.as_ref().map(|d| PCWSTR(d.as_ptr())).unwrap_or(PCWSTR::null()),
         nShow: show.0,
         ..Default::default()
     };
@@ -1115,11 +1423,116 @@ mod tests {
     use super::*;
 
     #[test]
+    fn programs_start_in_their_own_folder() {
+        assert_eq!(working_dir(r"C:\Tools\GHelper\GHelper.exe").as_deref(), Some(r"C:\Tools\GHelper"));
+        assert_eq!(working_dir(r"C:\Tools\App.EXE").as_deref(), Some(r"C:\Tools"));
+        assert_eq!(working_dir("explorer.exe"), None);
+        assert_eq!(working_dir(r"C:\Users\me\Desktop\Steam.lnk"), None);
+        assert_eq!(working_dir("ms-settings:network-wifi"), None);
+    }
+
+    #[test]
+    fn browsers_open_a_new_window_with_their_own_switch() {
+        assert_eq!(new_window_flag(r"C:\Program Files\Google\Chrome\Application\chrome.exe"), Some("--new-window"));
+        assert_eq!(new_window_flag(r"C:\Program Files (x86)\Microsoft\Edge\Application\MSEDGE.EXE"), Some("--new-window"));
+        assert_eq!(new_window_flag(r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe"), Some("--new-window"));
+        assert_eq!(new_window_flag(r"C:\Program Files\Mozilla Firefox\firefox.exe"), Some("-new-window"));
+        assert_eq!(new_window_flag(r"C:\Windows\notepad.exe"), None);
+        assert_eq!(with_flag(r#"--profile-directory="Profile 1""#, "--new-window"), r#"--profile-directory="Profile 1" --new-window"#);
+        assert_eq!(with_flag("  ", "--new-window"), "--new-window");
+        assert_eq!(with_flag("--new-window", "--new-window"), "--new-window");
+    }
+
+    #[test]
+    fn browser_profiles_come_from_local_state_and_a_new_one_takes_a_free_folder() {
+        let state = r#"{"profile":{"info_cache":{
+            "Profile 2":{"name":"Travail"},"Default":{"name":"Votre Chrome"},"Profile 3":{"name":"  "},"Bad\"dir":{"name":"x"}}}}"#;
+        let dirs: Vec<(String, String)> = parse_profiles(state).into_iter().map(|p| (p.dir, p.name)).collect();
+        assert_eq!(dirs, [("Profile 3".into(), "Profile 3".into()), ("Profile 2".into(), "Travail".into()), ("Default".into(), "Votre Chrome".into())]);
+        assert!(parse_profiles("not json").is_empty());
+        assert!(parse_profiles("{}").is_empty());
+
+        let data = std::env::temp_dir().join(format!("taskbarglass-profiles-{}", std::process::id()));
+        std::fs::create_dir_all(data.join("Profile 1")).unwrap();
+        assert_eq!(next_profile_dir(&data), "Profile 2");
+        let _ = std::fs::remove_dir_all(&data);
+
+        assert!(browser_user_data(r"C:\Program Files\Google\Chrome\Application\chrome.exe").unwrap().ends_with(r"Google\Chrome\User Data"));
+        assert!(browser_user_data(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe").unwrap().ends_with(r"Microsoft\Edge\User Data"));
+        assert!(browser_user_data(r"C:\Windows\notepad.exe").is_none());
+    }
+
+    #[test]
     fn path_style_aumids_resolve_to_their_exe() {
         // FOLDERID_System, as the AppsFolder lists Task Manager.
         let exe = known_folder_exe(r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\Taskmgr.exe").expect("taskmgr resolves");
         assert!(exe.to_ascii_lowercase().ends_with(r"\system32\taskmgr.exe"), "{exe}");
         assert_eq!(known_folder_exe("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"), None);
         assert_eq!(known_folder_exe(r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\drivers"), None);
+    }
+}
+
+#[cfg(test)]
+mod aumid_tests {
+    use super::{RawWindow, own_app_id, pin_claims};
+    use windows::Win32::Foundation::HWND;
+
+    #[test]
+    fn web_apps_get_their_own_entry() {
+        // A browser's own windows carry no marker: they stay with the browser.
+        assert_eq!(own_app_id(Some("Chrome".into()), None), None);
+        assert_eq!(own_app_id(Some("MSEdge.UserData.Profile1".into()), None), None);
+        assert_eq!(own_app_id(None, None), None);
+        // Web apps installed from the browser or from the Store.
+        assert_eq!(own_app_id(Some("Chrome._crx_abcdef".into()), None).as_deref(), Some("Chrome._crx_abcdef"));
+        let tiktok_id = "BytedancePte.Ltd.TikTok_6yccndn6064se!App";
+        assert_eq!(own_app_id(Some(tiktok_id.into()), None).as_deref(), Some(tiktok_id));
+        // A Store app's window carries its own process's AUMID: nothing to split off.
+        let calc_id = "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App";
+        assert_eq!(own_app_id(Some(calc_id.into()), Some(&calc_id.to_ascii_lowercase())), None);
+
+        let edge = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe";
+        let window = |exe: &str, aumid: Option<&str>, app_id: Option<&str>| RawWindow {
+            hwnd: HWND::default(),
+            title: String::new(),
+            exe: exe.into(),
+            aumid: aumid.map(Into::into),
+            app_id: app_id.map(Into::into),
+        };
+        let tiktok = window(edge, None, Some(tiktok_id));
+        assert!(!pin_claims(Some(edge), None, &tiktok), "the Edge pin must not take the web app");
+        assert!(pin_claims(None, Some(&tiktok_id.to_ascii_lowercase()), &tiktok));
+        assert!(pin_claims(Some(&edge.to_ascii_uppercase()), None, &window(edge, None, None)));
+        assert!(!pin_claims(None, Some(tiktok_id), &window(edge, None, None)));
+        let calc = window(r"C:\Program Files\WindowsApps\Calc\CalculatorApp.exe", Some(calc_id), None);
+        assert!(pin_claims(None, Some(calc_id), &calc), "a Store pin takes its app's windows");
+    }
+
+    /// Hand check: open a browser and an installed web app first. `cargo test --lib live_window_aumids -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn live_window_aumids() {
+        use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        for w in super::enumerate_windows() {
+            let exe = w.exe.rsplit('\\').next().unwrap_or("");
+            println!("{exe:<26} own={:<44} window={:?}", format!("{:?}", w.app_id), super::window_aumid(w.hwnd));
+        }
+    }
+
+    /// Hand check: open Calculator / Photos first. `cargo test --lib live_packaged_aumid -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn live_packaged_aumid() {
+        let wins = super::enumerate_windows();
+        for w in &wins {
+            println!("{:<40} {:?}", w.exe.rsplit('\\').next().unwrap_or(""), w.aumid);
+        }
+        assert!(wins.iter().any(|w| w.aumid.is_some()), "no packaged window open");
+    }
+
+    #[test]
+    fn desktop_process_has_no_aumid() {
+        assert_eq!(super::process_aumid(std::process::id()), None);
     }
 }

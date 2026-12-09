@@ -1,12 +1,12 @@
 // Screen Time: total foreground time today + hourly histogram; popover lists top apps / domains.
 
 import { Hourglass } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Popover, WidgetCard } from "../components/ui";
 import { useI18n } from "../i18n";
 import { formatDuration } from "../lib/format";
 import { ipc } from "../lib/ipc";
-import { usePreview } from "../lib/hooks";
+import { usePolled, usePreview } from "../lib/hooks";
 import type { ScreenTimeDay, WidgetProps } from "../types/taskbarglass";
 
 const SAMPLE: ScreenTimeDay = {
@@ -23,24 +23,11 @@ const SAMPLE: ScreenTimeDay = {
 export function ScreenTimeWidget({ span }: WidgetProps) {
   const preview = usePreview();
   const { t, lang } = useI18n();
-  const [data, setData] = useState<ScreenTimeDay | null>(preview ? SAMPLE : null);
+  // Paused while the dock is slid away or behind a fullscreen app (it polled on regardless).
+  const [live] = usePolled(ipc.getScreenTime, 30_000, true);
+  const data = preview && (!live || live.totalSeconds === 0) ? SAMPLE : live;
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    let alive = true;
-    const load = () =>
-      ipc
-        .getScreenTime()
-        .then((d) => alive && setData(preview && d.totalSeconds === 0 ? SAMPLE : d))
-        .catch(() => undefined);
-    void load();
-    const t = window.setInterval(load, 30_000);
-    return () => {
-      alive = false;
-      window.clearInterval(t);
-    };
-  }, [preview]);
 
   const hourly = data?.hourly ?? new Array<number>(24).fill(0);
   const currentHour = new Date().getHours();
@@ -60,7 +47,7 @@ export function ScreenTimeWidget({ span }: WidgetProps) {
               {span === "1x1" ? t("screenTime.short") : t("screenTime.label")}
             </div>
             <div className="font-semibold tabular-nums" style={{ fontSize: "var(--lb-large)" }}>
-              {data ? formatDuration(data.totalSeconds) : "—"}
+              {data ? formatDuration(data.totalSeconds) : "–"}
             </div>
           </div>
           {span !== "1x1" && (
@@ -84,7 +71,7 @@ export function ScreenTimeWidget({ span }: WidgetProps) {
       <Popover anchor={ref} open={open} onClose={() => setOpen(false)} width={280}>
         <div className="mb-2 flex items-baseline justify-between">
           <span className="font-semibold">{t("common.today")}</span>
-          <span className="tabular-nums lb-muted">{data ? formatDuration(data.totalSeconds) : "—"}</span>
+          <span className="tabular-nums lb-muted">{data ? formatDuration(data.totalSeconds) : "–"}</span>
         </div>
         {/* Whole day, hour by hour. */}
         <div data-testid="screen-time-hours" className="mb-1 flex h-[44px] items-end gap-[2px]">

@@ -6,8 +6,8 @@
 // A seek bar runs along the bottom edge (2x1 / 3x1, players that report a timeline), and the wheel
 // over the tile sets the playing app's own volume (its session in the per-app mixer).
 
-import { PhysicalPosition } from "@tauri-apps/api/dpi";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { LogicalSize, PhysicalPosition } from "@tauri-apps/api/dpi";
+import { availableMonitors, getCurrentWindow, monitorFromPoint } from "@tauri-apps/api/window";
 import { Music, Pause, PictureInPicture2, Play, SkipBack, SkipForward, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Popover, WidgetCard } from "../components/ui";
@@ -18,10 +18,15 @@ import { useAmbientColors } from "../lib/useAmbient";
 import { useMedia, useNow, usePreview } from "../lib/hooks";
 import type { AppAudio, MediaState, WidgetProps } from "../types/taskbarglass";
 import { wheelStep } from "./VolumeWidget";
+import { exeKey } from "../lib/dockApps";
 
 // Detached state + floating window position, shared by the dock and the mini-player window (same origin).
-const DETACHED_KEY = "taskbarglass.miniPlayer";
-const POSITION_KEY = "taskbarglass.miniPlayer.position";
+// Pre-rename localStorage keys, kept so the mini player keeps its place after the Lucent rename.
+const DETACHED_KEY = "winglass.miniPlayer";
+const POSITION_KEY = "winglass.miniPlayer.position";
+/** Logical size of the floating player, the same as `modal_spec("mini-player")` in window_manager.rs. */
+const MINI_W = 330;
+const MINI_H = 60;
 
 /** Where the floating player opens next (screen physical px), e.g. under the cursor that tore it off the bar. */
 export function setMiniPlayerSpot(x: number, y: number): void {
@@ -61,24 +66,47 @@ export function MiniPlayer() {
   }
   useEffect(() => {
     const win = getCurrentWindow();
-    // shortcut: a saved spot on a monitor that is gone leaves it off-screen, add a bounds check if that bites.
     const saved = localStorage.getItem(POSITION_KEY);
     // Moves until the restored spot is applied are ours, not a drop by the user.
     let restoring = true;
     window.setTimeout(() => (restoring = false), 800);
     if (saved) {
       const { x, y } = JSON.parse(saved) as { x: number; y: number };
-      void win.setPosition(new PhysicalPosition(x, y)).catch(() => undefined);
+      // A spot on a screen that is gone (unplugged, resolution change) would open it off-screen: keep the default.
+      void availableMonitors()
+        .then((screens) => {
+          const visible = screens.some((m) => x >= m.position.x && y >= m.position.y && x < m.position.x + m.size.width && y < m.position.y + m.size.height);
+          if (visible) return win.setPosition(new PhysicalPosition(x, y));
+        })
+        .catch(() => undefined);
     }
-    // Once it rests (no move for 350 ms), tell the dock where it landed: dropped on the bar, it goes back in.
+    // Once it rests (no move for 350 ms): give it back its own size (crossing to a screen with another scale
+    // rescaled it and cut the pill down to its bottom edge), keep it whole on the screen it landed on, then tell
+    // the dock where it landed: dropped on the bar, it goes back in.
+    const settle = async (x: number, y: number) => {
+      await win.setSize(new LogicalSize(MINI_W, MINI_H)).catch(() => undefined);
+      const size = await win.outerSize();
+      const screen = await monitorFromPoint(x + size.width / 2, y + size.height / 2).catch(() => null);
+      if (screen) {
+        const { position: p, size: s } = screen.workArea;
+        const nx = clamp(x, p.x, p.x + s.width - size.width);
+        const ny = clamp(y, p.y, p.y + s.height - size.height);
+        if (nx !== x || ny !== y) {
+          restoring = true; // our own correction, not a new drop
+          await win.setPosition(new PhysicalPosition(nx, ny)).catch(() => undefined);
+          window.setTimeout(() => (restoring = false), 400);
+          x = nx;
+          y = ny;
+        }
+      }
+      void broadcast("miniplayer:dropped", { x, y, width: size.width, height: size.height });
+    };
     let rest = 0;
     const off = win.onMoved(({ payload }) => {
       localStorage.setItem(POSITION_KEY, JSON.stringify({ x: payload.x, y: payload.y }));
       window.clearTimeout(rest);
       if (restoring) return;
-      rest = window.setTimeout(() => {
-        void win.outerSize().then((size) => broadcast("miniplayer:dropped", { x: payload.x, y: payload.y, width: size.width, height: size.height }));
-      }, 350);
+      rest = window.setTimeout(() => void settle(payload.x, payload.y), 350);
     });
     // Dropped on the bar: forget the spot (it is in the drop zone), so the next detach opens centred.
     const offAttach = subscribe("miniplayer:attach", () => {
@@ -99,7 +127,7 @@ export function MiniPlayer() {
   const ctrl = "relative flex shrink-0 items-center justify-center rounded-full border-none bg-transparent p-0 text-white disabled:opacity-30";
   return (
     <div
-      className="group relative flex h-[100dvh] w-full items-center gap-2.5 overflow-hidden rounded-[14px] pl-2.5 pr-3"
+      className="group relative flex h-[100dvh] w-full items-center gap-2.5 overflow-hidden rounded-[14px] ps-2.5 pe-3"
       style={{
         background: "rgb(22 22 26 / 0.94)",
         border: `1px solid ${tint ? `color-mix(in oklch, ${tint} 55%, transparent)` : "rgb(255 255 255 / 0.08)"}`,
@@ -132,17 +160,20 @@ export function MiniPlayer() {
         <div className="truncate text-[13px] font-semibold">{media.title || t("media.notPlaying")}</div>
         <div className="truncate text-[11.5px]" style={{ color: "rgb(255 255 255 / 0.6)" }}>{media.artist}</div>
       </div>
-      <button className={`${ctrl} h-7 w-7`} disabled={!media.canPrevious} onClick={() => run("previous")} aria-label={t("common.previous")}>
-        <SkipBack size={15} fill="currentColor" />
-      </button>
-      <button className={`${ctrl} h-9 w-9`} style={{ background: "#fff", color: "#111" }} onClick={() => run("toggle")} aria-label={playing ? t("common.pause") : t("common.play")}>
-        {playing ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" className="translate-x-[1px]" />}
-      </button>
-      <button className={`${ctrl} h-7 w-7`} disabled={!media.canNext} onClick={() => run("next")} aria-label={t("common.next")}>
-        <SkipForward size={15} fill="currentColor" />
-      </button>
+      {/* Transport keeps its left-to-right order in Arabic too (the icons are not mirrored). */}
+      <div dir="ltr" className="flex shrink-0 items-center gap-2.5">
+        <button className={`${ctrl} h-7 w-7`} disabled={!media.canPrevious} onClick={() => run("previous")} aria-label={t("common.previous")}>
+          <SkipBack size={15} fill="currentColor" />
+        </button>
+        <button className={`${ctrl} h-9 w-9`} style={{ background: "#fff", color: "#111" }} onClick={() => run("toggle")} aria-label={playing ? t("common.pause") : t("common.play")}>
+          {playing ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" className="translate-x-[1px]" />}
+        </button>
+        <button className={`${ctrl} h-7 w-7`} disabled={!media.canNext} onClick={() => run("next")} aria-label={t("common.next")}>
+          <SkipForward size={15} fill="currentColor" />
+        </button>
+      </div>
       <button
-        className="absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded-full border-none p-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+        className="absolute end-1 top-1 flex h-4 w-4 items-center justify-center rounded-full border-none p-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
         style={{ background: "rgb(255 255 255 / 0.18)", color: "#fff" }}
         onClick={attach}
         aria-label={t("media.attach")}
@@ -161,11 +192,6 @@ function sourceName(aumid: string): string {
 }
 
 /** "Spotify.exe" / "chrome" / "MSEdge" -> "spotify" / "chrome" / "msedge". */
-function exeKey(name: string): string {
-  const base = (name.split("!").pop() ?? name).split(/[\\/]/).pop() ?? "";
-  return base.toLowerCase().replace(/\.exe$/, "");
-}
-
 /** The mixer entry of the app behind the SMTC session (packaged players may not match). */
 function sourceSession(apps: AppAudio[], sourceApp: string): AppAudio | undefined {
   const key = exeKey(sourceApp);
@@ -182,7 +208,8 @@ function SeekBar({ media, onError }: { media: MediaState; onError: (message: str
   const { t } = useI18n();
   const preview = usePreview();
   const playing = media.status === "Playing";
-  const now = useNow(playing ? 500 : 30_000);
+  // One tick per ~0.4 px of a bar up to 400 px wide (a 3 min track: every 450 ms); paused = no ticks at all.
+  const now = useNow(playing ? clamp(Math.round(media.durationMs / 400), 100, 1000) : 0);
   // A click shows its target at once, until the player reports the new position.
   const [held, setHeld] = useState<{ ms: number; at: number; reportedAt: number } | null>(null);
   const holding = held && held.reportedAt === media.positionAt && now - held.at < 2500;
@@ -204,21 +231,24 @@ function SeekBar({ media, onError }: { media: MediaState; onError: (message: str
       aria-valuetext={label}
       title={label}
       data-no-drag
+      dir="ltr"
       className="lb-seek lb-focus"
       onClick={(e) => {
         e.stopPropagation();
+        // Media progress runs left to right in every language, like the transport buttons.
         const r = e.currentTarget.getBoundingClientRect();
-        seek(((e.clientX - r.left) / r.width) * media.durationMs);
+        seek(clamp((e.clientX - r.left) / r.width, 0, 1) * media.durationMs);
       }}
       onKeyDown={(e) => {
-        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+        const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+        if (!step) return;
         e.preventDefault();
         e.stopPropagation();
-        seek(position + (e.key === "ArrowRight" ? 5000 : -5000));
+        seek(position + step * 5000);
       }}
     >
       <div className="lb-seek-track">
-        <div className="lb-seek-fill" style={{ width: `${media.durationMs > 0 ? (position / media.durationMs) * 100 : 0}%` }} />
+        <div className="lb-seek-fill" style={{ transform: `scaleX(${media.durationMs > 0 ? clamp(position / media.durationMs, 0, 1) : 0})` }} />
       </div>
     </div>
   );
@@ -228,7 +258,8 @@ function SeekBar({ media, onError }: { media: MediaState; onError: (message: str
 function useSourceVolume(media: MediaState, onError: (message: string) => void) {
   const preview = usePreview();
   const lastWheel = useRef(0);
-  const sessions = useRef<{ list: AppAudio[]; at: number }>({ list: [], at: 0 });
+  // One shared fetch: wheel notches arriving while it runs add up on the same session objects.
+  const sessions = useRef<{ list: Promise<AppAudio[]>; at: number }>({ list: Promise.resolve([]), at: 0 });
   const [badge, setBadge] = useState<{ name: string; volume: number } | null>(null);
   const hideTimer = useRef<number | null>(null);
   useEffect(() => () => void (hideTimer.current && window.clearTimeout(hideTimer.current)), []);
@@ -242,9 +273,9 @@ function useSourceVolume(media: MediaState, onError: (message: string) => void) 
     lastWheel.current = now;
     if (!step) return;
     if (Date.now() - sessions.current.at > 2000) {
-      sessions.current = { list: await ipc.getAudioSessions().catch(() => []), at: Date.now() };
+      sessions.current = { list: ipc.getAudioSessions().catch(() => []), at: Date.now() };
     }
-    const app = sourceSession(sessions.current.list, media.sourceApp);
+    const app = sourceSession(await sessions.current.list, media.sourceApp);
     if (!app) return;
     app.volume = clamp(app.volume + step, 0, 100);
     setBadge({ name: app.name || exeKey(app.exe), volume: app.volume });
@@ -371,7 +402,7 @@ export function MediaController({ span }: WidgetProps) {
 
   if (idle) {
     return (
-      <WidgetCard span={span} padded={false} className="pl-1 pr-2">
+      <WidgetCard span={span} padded={false} className="ps-1 pe-2">
         <div className="flex h-full w-full items-center gap-2">
           {art}
           <div className="min-w-0 flex-1 leading-tight">
@@ -403,8 +434,9 @@ export function MediaController({ span }: WidgetProps) {
 
   const secondLine = media.artist || sourceName(media.sourceApp);
   const state = playing ? t("media.playing") : t("media.paused");
+  // Transport keeps its left-to-right order in Arabic too (the icons are not mirrored).
   const transport = (
-    <>
+    <div dir="ltr" className="flex shrink-0 items-center gap-2">
       {span !== "1x1" && (
         <button
           className="lb-icon-btn pointer-events-auto h-6 w-6 shrink-0"
@@ -432,7 +464,7 @@ export function MediaController({ span }: WidgetProps) {
           <SkipForward size={13} fill="currentColor" />
         </button>
       )}
-    </>
+    </div>
   );
   const meta = (
     <div className="min-w-0 flex-1 leading-tight">
@@ -445,7 +477,9 @@ export function MediaController({ span }: WidgetProps) {
   );
 
   const seekBar = span !== "1x1" && media.canSeek && media.durationMs > 0 && <SeekBar media={media} onError={setError} />;
-  const title = error ?? `${media.title} — ${secondLine} · ${state}\n${t("media.wheelHint")}`;
+  // The seek bar runs along the card's bottom edge: lift the centred title / artist off it (#15, compact sizes).
+  const aboveSeek = seekBar ? " pb-[5px]" : "";
+  const title = error ?? `${media.title} · ${secondLine} · ${state}\n${t("media.wheelHint")}`;
 
   const flyout = (
     <Popover anchor={cardRef} open={open} onClose={() => setOpen(false)} width={280} testId="media-flyout">
@@ -454,7 +488,7 @@ export function MediaController({ span }: WidgetProps) {
       </div>
       <div className="truncate font-semibold">{media.title}</div>
       <div className="mb-3 truncate lb-muted" style={{ fontSize: "var(--lb-small)" }}>{secondLine}</div>
-      <div className="flex items-center justify-center gap-4">
+      <div dir="ltr" className="flex items-center justify-center gap-4">
         <button className="lb-icon-btn lb-focus h-9 w-9" disabled={!media.canPrevious} onClick={() => run("previous")} aria-label={t("common.previous")}>
           <SkipBack size={18} fill="currentColor" />
         </button>
@@ -479,7 +513,7 @@ export function MediaController({ span }: WidgetProps) {
   if (media.thumbnail) {
     return (
       <>
-      <WidgetCard span={span} title={title} onWheel={onWheel} onClick={toggle} cardRef={cardRef} padded={false} className="lb-media-cover cursor-pointer pl-3 pr-2">
+      <WidgetCard span={span} title={title} onWheel={onWheel} onClick={toggle} cardRef={cardRef} padded={false} className="lb-media-cover cursor-pointer ps-3 pe-2">
         <CoverArt src={media.thumbnail} />
         <div aria-hidden className="lb-cover-scrim" />
         {artOpensLiner && (
@@ -494,7 +528,7 @@ export function MediaController({ span }: WidgetProps) {
           />
         )}
         {/* Clicks fall through to the artwork button except on the transport controls. */}
-        <div className="pointer-events-none relative flex h-full w-full min-w-0 items-center gap-2">
+        <div className={`pointer-events-none relative flex h-full w-full min-w-0 items-center gap-2${aboveSeek}`}>
           {meta}
           {transport}
         </div>
@@ -508,8 +542,8 @@ export function MediaController({ span }: WidgetProps) {
 
   return (
     <>
-    <WidgetCard span={span} title={title} onWheel={onWheel} onClick={toggle} cardRef={cardRef} padded={false} className="cursor-pointer pl-1 pr-2">
-      <div className="flex h-full w-full items-center gap-2">
+    <WidgetCard span={span} title={title} onWheel={onWheel} onClick={toggle} cardRef={cardRef} padded={false} className="cursor-pointer ps-1 pe-2">
+      <div className={`flex h-full w-full items-center gap-2${aboveSeek}`}>
         {art}
         {meta}
         {transport}

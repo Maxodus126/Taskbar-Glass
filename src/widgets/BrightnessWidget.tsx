@@ -8,7 +8,7 @@ import { Popover, WidgetCard } from "../components/ui";
 import { getHub } from "../engine/DataHub";
 import { useI18n } from "../i18n";
 import { formatPercent } from "../lib/format";
-import { errorMessage, ipc } from "../lib/ipc";
+import { errorMessage, ipc, subscribe } from "../lib/ipc";
 import { usePreview } from "../lib/hooks";
 import type { BrightnessDisplay, WidgetProps } from "../types/taskbarglass";
 
@@ -30,7 +30,8 @@ function useCoalescedWriter(onResult: (d: BrightnessDisplay) => void, onError: (
         s.busy = true;
         ipc
           .setBrightness(id, value)
-          .then(onResult)
+          // A newer value is already queued: this answer is stale and would pull the slider back mid-drag.
+          .then((d) => s.next === null && onResult(d))
           .catch((e) => onError(errorMessage(e)))
           .finally(() => {
             s.busy = false;
@@ -78,11 +79,23 @@ export function BrightnessWidget({ span, preview: previewProp }: WidgetProps) {
     if (open) load();
   }, [open, load]);
 
+  // Fn keys / Windows' slider change the laptop panel: Windows pushes the new level (sentinel power
+  // notification). Our own writes echo back too, so echoes within 800 ms of a local change are ignored.
+  const localAt = useRef(0);
+  useEffect(() => {
+    if (preview) return;
+    return subscribe("brightness:changed", (p) => {
+      if (performance.now() - localAt.current < 800) return;
+      setDisplays((list) => list?.map((x) => (x.internal ? { ...x, percent: p } : x)) ?? list);
+    });
+  }, [preview]);
+
   const onResult = useCallback((d: BrightnessDisplay) => setDisplays((list) => list?.map((x) => (x.id === d.id ? { ...x, percent: d.percent } : x)) ?? list), []);
   const write = useCoalescedWriter(onResult, setError);
 
   const setOne = (id: string, percent: number) => {
     const p = Math.max(0, Math.min(100, Math.round(percent)));
+    localAt.current = performance.now();
     setDisplays((list) => list?.map((x) => (x.id === id ? { ...x, percent: p } : x)) ?? list);
     if (!preview) write(id, p);
   };
@@ -97,6 +110,7 @@ export function BrightnessWidget({ span, preview: previewProp }: WidgetProps) {
       const step = e.deltaY < 0 ? WHEEL_STEP : -WHEEL_STEP;
       const next = (latest.current ?? []).map((d) => ({ ...d, percent: Math.max(0, Math.min(100, d.percent + step)) }));
       latest.current = next;
+      localAt.current = performance.now();
       setDisplays(next);
       if (!preview) next.forEach((d) => write(d.id, d.percent));
     };
@@ -117,7 +131,7 @@ export function BrightnessWidget({ span, preview: previewProp }: WidgetProps) {
           {span === "1x1" ? (
             <div className="min-w-0 leading-tight">
               <div className="font-semibold tabular-nums" style={{ fontSize: "var(--lb-large)" }}>
-                {main ? formatPercent(main.percent) : "—"}
+                {main ? formatPercent(main.percent) : "–"}
               </div>
               <div className="truncate lb-muted" style={{ fontSize: "var(--lb-small)" }}>
                 {main ? t("brightness.short") : displays ? t("brightness.none") : t("brightness.short")}
@@ -138,11 +152,11 @@ export function BrightnessWidget({ span, preview: previewProp }: WidgetProps) {
                     className="min-w-0 flex-1"
                     style={{ accentColor: "var(--lb-amber)" }}
                   />
-                  <span className="w-[38px] shrink-0 text-right font-semibold tabular-nums">{formatPercent(main.percent)}</span>
+                  <span className="w-[38px] shrink-0 text-end font-semibold tabular-nums">{formatPercent(main.percent)}</span>
                 </>
               ) : (
                 <span className="truncate lb-muted" style={{ fontSize: "var(--lb-small)" }}>
-                  {displays ? t("brightness.none") : "—"}
+                  {displays ? t("brightness.none") : "–"}
                 </span>
               )}
             </div>

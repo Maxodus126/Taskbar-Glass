@@ -4,7 +4,8 @@
 import { Check, Plus, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n";
-import { PreviewContext } from "../lib/hooks";
+import { WidgetBoundary } from "./ui";
+import { PreviewContext, useSettings } from "../lib/hooks";
 import { errorMessage, ipc, subscribe } from "../lib/ipc";
 import { CATEGORIES, WIDGETS, categoryLabel, newInstance, sanitizeLayout, searchWidgets, widgetDescription, widgetName } from "../widgets/WidgetRegistry";
 import type { LayoutItem, Span, WidgetCategory, WidgetDefinition } from "../types/taskbarglass";
@@ -16,7 +17,9 @@ function PreviewStrip({ def, span }: { def: WidgetDefinition; span: Span }) {
     <div className="pointer-events-none flex justify-center overflow-hidden rounded-[18px] py-3" style={{ background: "rgba(0,0,0,0.18)" }}>
       <div className="lb-pill flex max-w-full items-center overflow-hidden" style={{ height: "var(--lb-height)", padding: "var(--lb-padding)" }}>
         <PreviewContext.Provider value={true}>
-          <Component instance={instance} span={span} preview />
+          <WidgetBoundary span={span}>
+            <Component instance={instance} span={span} preview />
+          </WidgetBoundary>
         </PreviewContext.Provider>
       </div>
     </div>
@@ -61,7 +64,7 @@ function WidgetTile(props: { def: WidgetDefinition; count: number; onAdd: (span:
             </button>
           ))}
         <button
-          className="lb-focus ml-auto flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border-none px-3 py-1 text-[12px] font-semibold"
+          className="lb-focus ms-auto flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border-none px-3 py-1 text-[12px] font-semibold"
           style={{ background: state === "added" ? "var(--lb-green)" : "var(--lb-accent)", color: "#fff" }}
           disabled={state === "adding"}
           onClick={async () => {
@@ -109,7 +112,8 @@ export function WidgetPickerModal() {
     };
   }, []);
 
-  const results = searchWidgets(query, category, i18n);
+  const disabled = useSettings()?.disabledModules;
+  const results = searchWidgets(query, category, i18n, disabled);
   const counts = useMemo(() => {
     const m = new Map<string, number>();
     layout.forEach((l) => m.set(l.widgetId, (m.get(l.widgetId) ?? 0) + 1));

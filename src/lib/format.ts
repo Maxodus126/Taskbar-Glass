@@ -75,11 +75,23 @@ export function formatClock(totalSeconds: number): string {
   return h > 0 ? `${h}:${pad(m)}:${pad(sec)}` : `${pad(m)}:${pad(sec)}`;
 }
 
-/** "16:00" (fr) / "4:00 PM" (en) */
+/** Settings › Général « Horloge »: "auto" follows the language, "12h" / "24h" force it in any language (#14). */
+export type TimeFormat = "auto" | "12h" | "24h";
+let timeFormat: TimeFormat = "auto";
+
+export function setTimeFormat(format: TimeFormat | undefined): void {
+  timeFormat = format === "12h" || format === "24h" ? format : "auto";
+}
+
+/** "16:00" (fr) / "4:00 PM" (en) / "16:00" (de) / "4:00 م" (ar): each language's own clock, unless the user picked one. */
 export function formatTime(date: Date, timeZone?: string): string {
+  if (timeFormat !== "auto") {
+    const h24 = timeFormat === "24h";
+    return date.toLocaleTimeString(getLocale(), { hour: h24 ? "2-digit" : "numeric", minute: "2-digit", hourCycle: h24 ? "h23" : "h12", timeZone });
+  }
   return getLang() === "fr"
     ? date.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone })
-    : date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone });
+    : date.toLocaleTimeString(getLocale(), { hour: "numeric", minute: "2-digit", timeZone });
 }
 
 /** "16:04:09": 24 h with seconds in every locale (clock flyout). */
@@ -89,6 +101,8 @@ export function formatTimeSeconds(date: Date): string {
 
 /** Hour tick for the weather strip: "16h" (fr) / "4pm" (en) */
 export function formatHour(date: Date): string {
+  if (timeFormat === "24h") return `${date.getHours()}h`;
+  if (timeFormat === "12h") return date.toLocaleTimeString("en-US", { hour: "numeric" }).replace(" ", "").toLowerCase();
   return getLang() === "fr"
     ? `${date.getHours()}h`
     : date.toLocaleTimeString("en-US", { hour: "numeric" }).replace(" ", "").toLowerCase();
@@ -144,8 +158,9 @@ export function formatNumericDate(date: Date): string {
   return date.toLocaleDateString(getLocale(), { month: "numeric", day: "numeric", year: "numeric" });
 }
 
+/** Full date + time to the minute (the clock tile's tooltip refreshes once a minute: no stale seconds). */
 export function formatDateTime(date: Date): string {
-  return date.toLocaleString(getLocale());
+  return date.toLocaleString(getLocale(), { dateStyle: "full", timeStyle: "short" });
 }
 
 export function relativeDayWord(date: Date, now = new Date()): "today" | "tomorrow" | null {
@@ -184,18 +199,19 @@ export function formatRelativeDay(date: Date, now = new Date()): string {
 /** "In 5 min" / "Dans 5 min", "In 2h 10m", "Now", "Started 3 min ago" */
 /** `short` drops the "In" / "Dans" prefix for 1x1 cards: "5 min", "2h 10m". */
 export function formatCountdown(minutes: number, short = false): string {
+  // Whole minutes rounded up once, then split: rounding the remainder alone printed « 1h 60m » at 119.6 min.
+  const total = Math.ceil(minutes);
   if (short && minutes > 0) {
-    if (minutes < 60) return `${Math.max(1, Math.ceil(minutes))} min`;
-    const hours = Math.floor(minutes / 60);
-    const mins = Math.floor(minutes) % 60;
-    if (hours < 24) return `${hours}h ${mins.toString().padStart(2, "0")}m`;
+    if (minutes < 60) return `${Math.max(1, total)} min`;
+    const hours = Math.floor(total / 60);
+    if (hours < 24) return `${hours}h ${(total % 60).toString().padStart(2, "0")}m`;
     return `${Math.round(hours / 24)} ${t("fmt.unitDay")}`;
   }
   if (minutes <= 0 && minutes > -1) return t("fmt.now");
   if (minutes < 0) return t("fmt.startedAgo", { n: Math.round(-minutes) });
-  if (minutes < 60) return t("fmt.inMinutes", { n: Math.max(1, Math.ceil(minutes)) });
-  const h = Math.floor(minutes / 60);
-  const m = Math.floor(minutes) % 60;
+  if (minutes < 60) return t("fmt.inMinutes", { n: Math.max(1, total) });
+  const h = Math.floor(total / 60);
+  const m = total % 60;
   if (h < 24) return m > 0 ? t("fmt.inHoursMinutes", { h, m: getLang() === "fr" ? m.toString().padStart(2, "0") : m }) : t("fmt.inHours", { h });
   return t("fmt.inDays", { d: Math.round(h / 24) });
 }
@@ -213,7 +229,7 @@ export function formatResetIn(iso: string | null, now = Date.now()): string {
   return `${Math.floor(hours / 24)}${t("fmt.unitDay")} ${hours % 24}h`;
 }
 
-/** Binary units: MB/s, KB/s (en) — Mo/s, Ko/s (fr). */
+/** Binary units: MB/s, KB/s (en); Mo/s, Ko/s (fr). */
 export function formatBytesPerSecond(bps: number): string {
   const fr = getLang() === "fr";
   const decimal = (n: number, digits: number) => (fr ? n.toFixed(digits).replace(".", ",") : n.toFixed(digits));

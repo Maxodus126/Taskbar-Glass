@@ -5,13 +5,21 @@ import type { LucideIcon } from "lucide-react";
 
 // ---------------------------------------------------------------- themes & sizes
 
-export type ThemeId = "liquid-glass" | "matte-glass" | "midnight" | "white" | "black" | "white-glass";
-export type SizePreset = "compact" | "medium" | "large";
+/** beige + obsidian … cerulean: matte bars in the app-icon tile colours, each with its own app icon. */
+export type ThemeId =
+  | "liquid-glass" | "matte-glass" | "midnight" | "white-glass" | "white" | "beige" | "black"
+  | "obsidian" | "cobalt" | "purple" | "teal" | "frost" | "rose" | "orange" | "cerulean"
+  /** Fully transparent: no fill on the bar or its pills, only a hairline; icons and text sit on the wallpaper. */
+  | "transparent";
+/** Extra small · Small (`compact`, its historic id) · Medium · Large. */
+export type SizePreset = "xs" | "compact" | "medium" | "large";
 export type DockPosition = "bottom" | "top" | "left" | "right";
 export type TaskbarMode = "native" | "auto_hide" | "completely_hidden";
-export type Language = "fr" | "en" | "es" | "ar" | "de" | "tr" | "ja" | "pt" | "it" | "ru" | "ko" | "zh";
+export type Language = "fr" | "en" | "es" | "ar" | "de" | "tr" | "ja" | "pt" | "it" | "ru" | "ko" | "zh" | "nl" | "fa";
 /** « Window Animation Style » (genie.rs `Style`): "none" = instant, no transition at all. */
-export type WindowAnimationStyle = "genie" | "warp" | "pop" | "glide" | "none";
+export type WindowAnimationStyle = "genie" | "pop" | "glide" | "windows" | "warp" | "none";
+/** Genie length preset: fast 190 ms, normal 260 ms, smooth 340 ms (other styles scale with it). */
+export type WindowAnimationSpeed = "fast" | "normal" | "smooth";
 export type GlassTint = "clear" | "azure" | "violet" | "mint" | "smoke" | "rose" | "amber" | "ocean";
 
 export interface ThemeTokens {
@@ -36,7 +44,10 @@ export interface ThemeTokens {
 export interface SizeTokens {
   id: SizePreset;
   height: number;
+  /** Vertical capsule padding (card height = height − 2 × padding). */
   padding: number;
+  /** Horizontal capsule padding (along the bar). */
+  padX: number;
   gap: number;
   unit: number;
   radius: number;
@@ -89,13 +100,23 @@ export interface Settings {
   scale: number;
   position: DockPosition;
   monitor: string | null;
+  /** Picked in Settings › Dock: the dock stays on `monitor` instead of following the cursor to other screens. */
+  monitorPinned: boolean;
   taskbarMode: TaskbarMode;
   hideOnFullscreen: boolean;
+  /** Show the dock only while the desktop is in front (hidden over every app window). */
+  desktopOnly?: boolean;
+  /** Over a fullscreen app, a still cursor resting 650 ms at the docked edge peeks the dock (off by default). */
+  fullscreenDwellReveal: boolean;
+  dockAllMonitors: boolean;
+  /** « Verre liquide sur tous les écrans »: extra docks get their own live capture (more CPU / RAM). */
+  glassAllMonitors: boolean;
   /** « Masquer automatiquement le dock »: slides away when the cursor leaves, back at the screen edge. */
   autoHideDock: boolean;
   /** macOS genie when a dock window minimizes / restores; off = Windows' own animation. */
   macosWindowAnimation: boolean;
   windowAnimationStyle: WindowAnimationStyle;
+  windowAnimationSpeed: WindowAnimationSpeed;
   /** Dock glass tint (shader ambient palette); cover-art colours take over while Ambiance Musique plays. */
   glassTint: GlassTint;
   /** First-launch Setup Wizard finished (false only on a fresh install). */
@@ -103,6 +124,8 @@ export interface Settings {
   simulation: boolean;
   doNotDisturb: boolean;
   launchAtLogin: boolean;
+  /** « Mode économie (PC peu puissant) »: glass at 15 fps, slower hardware sampling. On by default on a low-end PC. */
+  ecoMode: boolean;
   accent: string;
   language: Language;
   /** « Clair ↔ Givré »: 0 ultra-clear optical glass .. 1 deep matte frost (liquid-glass themes). */
@@ -111,6 +134,44 @@ export interface Settings {
   clearMode: boolean;
   /** « Ambiance Musique »: soft glow tinted by the playing track's cover art. */
   musicAmbiance: boolean;
+  /** « Effet de bulle »: the capsule swells under the cursor (every theme). */
+  glassBulge: boolean;
+  /** « Visible dans les captures »: liquid glass over a still desktop snapshot so the dock shows in screenshots. */
+  captureVisible: boolean;
+  /** Module Manager: widget modules switched off (hidden from the dock and the picker; layout kept). */
+  disabledModules: string[];
+  /** "all" = every app window on the dock; "monitor" = only windows on the dock's monitor. */
+  appsScope: "all" | "monitor";
+  /** Dock app icons in this order (app ids); the others follow in their usual order. */
+  appOrder: string[];
+  /** How many app icons the dock shows (0 = all). */
+  appsMax: number;
+  /** Percent per wheel notch over a dock app icon: 1, 2 or 5. */
+  appVolumeStep: number;
+  /** A lone Windows key press opens Lucent search instead of Start. */
+  winKeySearch: boolean;
+  /** A lone Windows key press opens Lucent's Start menu instead of Windows' (wins over `winKeySearch`). */
+  winKeyMenu: boolean;
+  /** Alt+Space opens Lucent search (off by default: Windows' window menu and PowerToys Run use it). */
+  searchHotkey: boolean;
+  /** "float": windows go under the dock; "reserve": maximized windows stop above it (never with auto-hide). */
+  windowOverlap: "float" | "reserve";
+  /** Distance between the dock and its screen edge, logical px (0..48). */
+  dockOffset: number;
+  /** Top / bottom dock spans the whole screen edge with square corners, flush with it, like the Windows taskbar. */
+  fullWidth: boolean;
+  /** « Contour », every theme: border, inner lip, tile rings and glass rim on the bar (on by default). */
+  barOutline: boolean;
+  /** Clock format: "auto" follows the language, "12h" / "24h" in any language. */
+  timeFormat: "auto" | "12h" | "24h";
+  /** Start button picture: a stored media file name (wgmedia://), null = the default mark. */
+  startButtonImagePath: string | null;
+  /** Start button width in square tiles (1..4), dragged from its edge. */
+  startButtonWidth: number;
+  /** Settings › Avancé « CSS personnalisé »: the user's stylesheet, applied to the docks only (<= 32 KB). */
+  customCss: string;
+  /** How the picture fills the Start button. */
+  startButtonFit: "cover" | "contain";
   /** Dock corner radius in px; cards stay concentric (radius − padding). */
   dockRadius: number;
   /** Liquid-glass refraction multiplier, 0.5 .. 2 (1 = calibrated). */
@@ -218,8 +279,24 @@ export interface WidgetDefinition {
   icon: LucideIcon;
   keywords: string[];
   providerId?: ProviderId;
+  /** What the module reads or changes on this PC (Module Manager badges). */
+  capabilities?: Capability[];
   component: ComponentType<WidgetProps>;
 }
+
+/** Module capability badges (Settings › Modules). */
+export type Capability =
+  | "clipboard:read"
+  | "system:audio"
+  | "system:display"
+  | "system:power"
+  | "system:windows"
+  | "system:network"
+  | "system:devices"
+  | "fs:read"
+  | "fs:appdata"
+  | "network:fetch"
+  | "account:token";
 
 // ---------------------------------------------------------------- providers
 
@@ -380,6 +457,8 @@ export interface AppEntry {
   exePath: string | null;
   iconKey: string;
   pinnedPath: string | null;
+  /** What Open / New window / Pin launch: the pin, the exe, or a web app's Start entry. */
+  launchPath: string | null;
   windows: AppWindow[];
   isActive: boolean;
 }
@@ -461,7 +540,7 @@ export interface BrightnessDisplay {
 /** Integrated launcher result (Start Menu / Desktop / packaged Store apps / App Paths). */
 export interface AppHit {
   name: string;
-  /** .lnk / .url / .exe / `shell:AppsFolder\<AUMID>` — also the icon key. */
+  /** .lnk / .url / .exe / `shell:AppsFolder\<AUMID>`, also the icon key. */
   path: string;
   kind: "shortcut" | "packaged" | "app";
   folder: string | null;
@@ -534,6 +613,12 @@ export interface RecentItem {
   openedAt: number;
 }
 
+/** A Chromium browser profile (`browser_profiles`): `dir` is its folder under « User Data ». */
+export interface BrowserProfile {
+  dir: string;
+  name: string;
+}
+
 /** Sunrise / sunset (`sun_times`), Unix ms; null in polar night / midnight sun. */
 export interface SunDay {
   sunrise: number | null;
@@ -567,6 +652,17 @@ export interface RadioStatus {
   wifi: boolean | null;
   bluetooth: boolean | null;
   hotspot: boolean | null;
+}
+
+/** One installed keyboard (Keyboard tile list). `hkl` goes back as is to `setKeyboardLayout`. */
+export interface KeyboardLayoutEntry {
+  hkl: number;
+  /** ISO 639-2, uppercased ("FRA"). */
+  code: string;
+  /** The language in its own words ("Français (France)"). */
+  name: string;
+  /** The foreground app types with it. */
+  active: boolean;
 }
 
 export interface TelemetrySample {
@@ -646,4 +742,44 @@ export interface UpcomingEvent {
 export interface CalendarTick {
   now: number;
   upcoming: UpcomingEvent[];
+}
+
+// ---------------------------------------------------------------- quick settings lists, desktops, tasks, shelf
+
+export interface WifiNetwork {
+  ssid: string;
+  /** 0..100 */
+  signal: number;
+  secured: boolean;
+  connected: boolean;
+  /** Windows has a saved profile: one click connects. */
+  saved: boolean;
+}
+
+export interface BtDevice {
+  id: string;
+  name: string;
+  kind: "audio" | "mouse" | "keyboard" | "phone" | "controller" | "computer" | "other";
+  connected: boolean;
+  /** false = seen nearby, not paired yet. */
+  paired: boolean;
+}
+
+export interface Desktops {
+  /** Task View order; "" = unnamed (« Bureau n »). */
+  names: string[];
+  current: number;
+}
+
+export interface HungApp {
+  pid: number;
+  name: string;
+  title: string;
+  iconKey: string;
+}
+
+export interface ShelfItem {
+  path: string;
+  name: string;
+  isDir: boolean;
 }

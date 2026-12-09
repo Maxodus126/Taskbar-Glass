@@ -17,6 +17,8 @@ export const PRAYER_METHODS: Array<{ id: number; label: string }> = [
   { id: 12, label: "UOIF (France)" },
   { id: 2, label: "ISNA" },
   { id: 4, label: "Umm al-Qura" },
+  // Aladhan's JAKIM angles from the chosen city (#29); JAKIM's official per-zone tables (TRG02…) are not used.
+  { id: 17, label: "JAKIM (Malaysia)" },
 ];
 
 const setPrayer = (patch: Partial<PrayerSettings>) => void patchSettings((s) => ({ ...s, prayer: { ...s.prayer, ...patch } }));
@@ -172,7 +174,7 @@ export function PrayerPlacePicker({ prefs, onDone }: { prefs: PrayerSettings; on
           {results.map((r) => (
             <button
               key={r.key}
-              className="lb-row lb-focus flex items-center gap-2 rounded-lg border-none bg-transparent px-2 py-1.5 text-left"
+              className="lb-row lb-focus flex items-center gap-2 rounded-lg border-none bg-transparent px-2 py-1.5 text-start"
               onClick={() => {
                 r.pick();
                 onDone?.();
@@ -209,7 +211,7 @@ function PrayerRow({ slot, next, prefs, now }: { slot: PrayerSlot; next: boolean
         {name}
       </span>
       {slot.iqama && <span className="shrink-0 text-[11px] tabular-nums lb-muted">{t("prayer.iqama", { time: formatTime(slot.iqama) })}</span>}
-      <span className="min-w-[46px] shrink-0 whitespace-nowrap text-right text-[13px] font-semibold tabular-nums">{formatTime(slot.at)}</span>
+      <span className="min-w-[46px] shrink-0 whitespace-nowrap text-end text-[13px] font-semibold tabular-nums">{formatTime(slot.at)}</span>
       <button
         className="lb-icon-btn h-7 w-7 shrink-0"
         aria-pressed={on}
@@ -228,8 +230,9 @@ export function PrayerTimesWidget({ span }: WidgetProps) {
   const view = useProvider<PrayerData>("prayer");
   const settings = useSettings();
   const preview = usePreview();
-  const now = useNow(1000);
   const [open, setOpen] = useState(false);
+  // Seconds show only on the 3x1 countdown and in the flyout; the other tiles read minutes (aligned ticks).
+  const now = useNow(span === "3x1" || open ? 1000 : 60_000);
   const [picking, setPicking] = useState(false);
   const ref = useRef<HTMLDivElement | null>(null);
   const prefs = settings?.prayer;

@@ -7,11 +7,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useHub } from "../engine/DataHub";
 import { useI18n } from "../i18n";
 import { useHitRegion } from "../lib/hitRegions";
-import { ipc, subscribe } from "../lib/ipc";
+import { ipc, on } from "../lib/ipc";
 import type { ToastSpec } from "../types/taskbarglass";
 
 const MAX_VISIBLE = 3;
 const DEFAULT_DURATION = 8000;
+/** Empty this long (fade done, no toast arriving) -> the window closes. */
+const IDLE_CLOSE_MS = 3000;
 
 const KIND: Record<NonNullable<ToastSpec["kind"]>, { icon: LucideIcon; color: string }> = {
   calendar: { icon: CalendarDays, color: "var(--lb-red)" },
@@ -70,7 +72,7 @@ function ToastCard(props: { toast: LiveToast; fromBelow: boolean; onDismiss: (ke
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
       data-toast={toast.id}
-      className="lb-menu relative flex w-full items-center gap-3 rounded-[18px] py-3 pl-3.5 pr-9"
+      className="lb-menu relative flex w-full items-center gap-3 rounded-[18px] py-3 ps-3.5 pe-9"
       style={{
         color: "var(--lb-text)",
         animation: `${fromBelow ? "lb-toast-in-up" : "lb-toast-in-down"} 260ms cubic-bezier(0.2, 0.9, 0.3, 1.1)`,
@@ -119,7 +121,7 @@ function ToastCard(props: { toast: LiveToast; fromBelow: boolean; onDismiss: (ke
           {toast.actionLabel}
         </button>
       )}
-      <button className="lb-icon-btn absolute right-2 top-2 h-5 w-5" onClick={() => onDismiss(toast.key)} aria-label={t("common.dismiss")}>
+      <button className="lb-icon-btn absolute end-2 top-2 h-5 w-5" onClick={() => onDismiss(toast.key)} aria-label={t("common.dismiss")}>
         <X size={12} />
       </button>
     </div>
@@ -135,18 +137,33 @@ export function ToastOverlay() {
     window.setTimeout(() => setToasts((list) => list.filter((t) => t.key !== key)), 220);
   }, []);
 
-  useEffect(
-    () =>
-      subscribe("toast:push", (spec) => {
-        setToasts((list) => {
-          // Replace an existing toast with the same id instead of stacking duplicates.
-          const rest = list.filter((t) => t.id !== spec.id);
-          const next = [...rest, { ...spec, key: `${spec.id}-${Date.now()}`, leaving: false }];
-          return next.slice(-MAX_VISIBLE);
-        });
-      }),
-    [],
-  );
+  useEffect(() => {
+    let alive = true;
+    const add = (spec: ToastSpec) =>
+      setToasts((list) => {
+        // Replace an existing toast with the same id instead of stacking duplicates.
+        const rest = list.filter((t) => t.id !== spec.id);
+        const next = [...rest, { ...spec, key: `${spec.id}-${Date.now()}`, leaving: false }];
+        return next.slice(-MAX_VISIBLE);
+      });
+    // This window is created by the first toast: take the ones pushed before the listener existed.
+    const unlisten = on("toast:push", add);
+    void unlisten
+      .then(() => ipc.toastTakePending())
+      .then((pending) => alive && pending.forEach(add))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+      void unlisten.then((off) => off());
+    };
+  }, []);
+
+  // Nothing left on screen: the window (a whole WebView2 renderer) is destroyed until the next toast.
+  useEffect(() => {
+    if (toasts.length > 0) return;
+    const timer = window.setTimeout(() => void ipc.toastIdle().catch(() => undefined), IDLE_CLOSE_MS);
+    return () => window.clearTimeout(timer);
+  }, [toasts.length]);
 
   // Bottom and side docks: the toast window sits low on the screen, cards stack upward.
   const fromBelow = position !== "top";

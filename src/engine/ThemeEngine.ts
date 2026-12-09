@@ -1,6 +1,33 @@
-// 5 surface themes + 3 size presets, applied as CSS custom properties on <html>.
+// Surface themes + size presets, applied as CSS custom properties on <html>.
 
 import type { GlassTint, SizePreset, SizeTokens, ThemeId, ThemeTokens } from "../types/taskbarglass";
+
+/**
+ * A matte bar in the tile colour of one app-icon render (printed by scripts/gen-app-icons.py), built like Beige:
+ * opaque surface, cards one step toward the ink, the ink with the better contrast on that colour.
+ */
+function matte(id: ThemeId, tile: string, light: boolean): ThemeTokens {
+  const ink = light ? "#111113" : "#F5F5F7";
+  const step = (pct: number) => `color-mix(in oklch, ${tile}, ${light ? "black" : "white"} ${pct}%)`;
+  const line = light ? "rgb(0 0 0 / 0.09)" : "rgb(255 255 255 / 0.12)";
+  return {
+    id,
+    scheme: light ? "light" : "dark",
+    surface: tile,
+    border: "1px solid transparent",
+    card: step(light ? 5 : 8),
+    cardBorder: "transparent",
+    cardHover: step(light ? 9 : 14),
+    text: ink,
+    muted: `color-mix(in srgb, ${ink} 72%, transparent)`,
+    faint: `color-mix(in srgb, ${ink} 42%, transparent)`,
+    track: line,
+    backdrop: "blur(20px) saturate(140%)",
+    menu: tile,
+    shadow: light ? "0 8px 28px rgb(0 0 0 / 0.14)" : "0 10px 36px rgb(0 0 0 / 0.4)",
+    usesGlassShader: false,
+  };
+}
 
 export const THEMES: Record<ThemeId, ThemeTokens> = {
   // iOS Liquid Glass (default): the shader refracts the live desktop through a curved, clear lens.
@@ -42,7 +69,7 @@ export const THEMES: Record<ThemeId, ThemeTokens> = {
     shadow: "0 10px 40px rgb(0 0 0 / 0.36), inset 0 1px 0 rgb(255 255 255 / 0.12)",
     usesGlassShader: true,
   },
-  // Midnight Obsidian: smoked translucent slate, cool blue-violet glint along the top lip.
+  // Midnight Obsidian: smoked slate with a violet glint, flat (no live glass).
   midnight: {
     id: "midnight",
     scheme: "dark",
@@ -59,6 +86,24 @@ export const THEMES: Record<ThemeId, ThemeTokens> = {
     menu: "oklch(20% 0.03 268 / 0.96)",
     shadow: "0 10px 40px rgb(4 6 22 / 0.55), inset 0 1px 0 oklch(82% 0.1 285 / 0.24)",
     usesGlassShader: false,
+  },
+  // White Liquid Glass: luminous pearl, live refraction (light scheme keeps dark ink on bright glass).
+  "white-glass": {
+    id: "white-glass",
+    scheme: "light",
+    surface: "oklch(94% 0.004 95 / 0.52)",
+    border: "1px solid oklch(98% 0 0 / 0.55)",
+    card: "oklch(97% 0.002 95 / 0.55)",
+    cardBorder: "oklch(100% 0 0 / 0.4)",
+    cardHover: "oklch(100% 0 0 / 0.65)",
+    text: "#17171A",
+    muted: "rgba(40, 40, 48, 0.62)",
+    faint: "rgba(40, 40, 48, 0.34)",
+    track: "rgb(0 0 0 / 0.10)",
+    backdrop: "none",
+    menu: "linear-gradient(180deg in oklch, rgb(255 255 255 / 0.55), rgb(255 255 255 / 0.2) 42%, rgb(255 255 255 / 0.12)), oklch(98% 0.003 95 / 0.85)",
+    shadow: "0 10px 36px rgb(20 20 40 / 0.22), inset 0 1px 0 rgb(255 255 255 / 0.9)",
+    usesGlassShader: true,
   },
   // Frost White: luminous alabaster, dark crisp type, soft shadow.
   white: {
@@ -78,42 +123,71 @@ export const THEMES: Record<ThemeId, ThemeTokens> = {
     shadow: "0 8px 28px rgb(0 0 0 / 0.12), inset 0 1px 0 rgb(255 255 255 / 0.85)",
     usesGlassShader: false,
   },
-  // Pure OLED Black: pitch-black capsule, razor 1px hairline, depth from lighter surfaces.
+  // Beige: the original Lucent icon's tile colour (median of the tile, #F0EBE4), warm dark ink.
+  beige: {
+    id: "beige",
+    scheme: "light",
+    surface: "#F0EBE4",
+    border: "1px solid rgb(60 40 20 / 0.09)",
+    card: "oklch(88.6% 0.017 70)",
+    cardBorder: "transparent",
+    cardHover: "oklch(85.5% 0.02 70)",
+    text: "#1d1813",
+    muted: "rgb(70 55 40 / 0.72)",
+    faint: "rgb(70 55 40 / 0.42)",
+    track: "rgb(60 40 20 / 0.09)",
+    backdrop: "blur(20px) saturate(140%)",
+    menu: "#F0EBE4",
+    shadow: "0 8px 28px rgb(60 40 20 / 0.14), inset 0 1px 0 rgb(255 255 255 / 0.8)",
+    usesGlassShader: false,
+  },
+  // The other app-icon tiles. Ink by WCAG contrast: rose and orange read better with dark ink than white.
+  obsidian: matte("obsidian", "#141414", false),
+  cobalt: matte("cobalt", "#233C96", false),
+  purple: matte("purple", "#451B71", false),
+  teal: matte("teal", "#2C6D6C", false),
+  frost: matte("frost", "#E6E6E6", true),
+  rose: matte("rose", "#D35077", true),
+  orange: matte("orange", "#E46731", true),
+  cerulean: matte("cerulean", "#137FA8", false),
+  // Pure OLED Black: every surface is #000 (pixels off), no outline or glass rim anywhere.
   black: {
     id: "black",
     scheme: "dark",
     surface: "#000000",
-    border: "1px solid rgb(255 255 255 / 0.14)",
-    card: "#0E0E10",
+    border: "1px solid transparent",
+    card: "#000000",
     cardBorder: "transparent",
-    cardHover: "#19191C",
+    // Hover is the one lit state: a faint white wash, everything at rest stays #000.
+    cardHover: "rgb(255 255 255 / 0.12)",
     text: "#F4F4F5",
     muted: "rgba(228, 228, 231, 0.6)",
     faint: "rgba(228, 228, 231, 0.32)",
     track: "rgb(255 255 255 / 0.12)",
     backdrop: "none",
-    menu: "#070708",
-    shadow: "0 8px 30px rgb(0 0 0 / 0.5)",
+    menu: "#000000",
+    shadow: "none",
     usesGlassShader: false,
   },
-  // Light liquid glass (default): the same shader lens over a luminous white-pearl capsule, after
-  // LumaBar's default look. Dark themes remain available alongside.
-  "white-glass": {
-    id: "white-glass",
-    scheme: "light",
-    surface: "oklch(94% 0.004 95 / 0.52)",
-    border: "1px solid oklch(98% 0 0 / 0.55)",
-    card: "oklch(97% 0.002 95 / 0.55)",
-    cardBorder: "oklch(100% 0 0 / 0.4)",
-    cardHover: "oklch(100% 0 0 / 0.65)",
-    text: "#17171A",
-    muted: "rgba(40, 40, 48, 0.62)",
-    faint: "rgba(40, 40, 48, 0.34)",
-    track: "rgb(0 0 0 / 0.10)",
+  // Fully transparent: the bar and every pill have no fill at all, only a 1 px white hairline; white type and icons
+  // carry a soft shadow (index.css) so they read on bright and dark wallpapers. Flyouts keep a readable dark glass.
+  transparent: {
+    id: "transparent",
+    scheme: "dark",
+    surface: "transparent",
+    border: "1px solid rgb(255 255 255 / 0.18)",
+    // Cards inside flyouts keep a faint fill; on the bar itself index.css takes every fill away.
+    card: "rgb(255 255 255 / 0.06)",
+    cardBorder: "rgb(255 255 255 / 0.18)",
+    cardHover: "rgb(255 255 255 / 0.1)",
+    text: "#FFFFFF",
+    muted: "rgb(255 255 255 / 0.82)",
+    faint: "rgb(255 255 255 / 0.55)",
+    track: "rgb(255 255 255 / 0.28)",
     backdrop: "none",
-    menu: "linear-gradient(180deg in oklch, rgb(255 255 255 / 0.55), rgb(255 255 255 / 0.2) 42%, rgb(255 255 255 / 0.12)), oklch(98% 0.003 95 / 0.85)",
-    shadow: "0 10px 36px rgb(20 20 40 / 0.22), inset 0 1px 0 rgb(255 255 255 / 0.9)",
-    usesGlassShader: true,
+    menu: "linear-gradient(180deg in oklch, rgb(255 255 255 / 0.08), rgb(255 255 255 / 0) 42%), rgba(24, 26, 32, 0.86)",
+    shadow: "none",
+    usesGlassShader: false,
   },
 };
 
@@ -159,18 +233,41 @@ export function activeGlassStyle(s: { theme: ThemeId; glassFrostLevel?: number; 
   );
 }
 
-export const THEME_ORDER: ThemeId[] = ["white-glass", "liquid-glass", "matte-glass", "midnight", "white", "black"];
+export const THEME_ORDER: ThemeId[] = [
+  "white-glass", "liquid-glass", "matte-glass", "midnight", "white", "beige",
+  "obsidian", "cobalt", "purple", "teal", "frost", "rose", "orange", "cerulean", "black", "transparent",
+];
+
+/** Themes with their own app icon (beige = the original). PNGs in public/app-icons, made by scripts/gen-app-icons.py. */
+export const APP_ICON_THEMES: ThemeId[] = ["beige", "obsidian", "cobalt", "purple", "teal", "frost", "rose", "orange", "cerulean", "black"];
+
+/** The in-app Lucent mark for `theme`; the glass and other themes get beige (the Rust side does the same). */
+export const appIconUrl = (theme: string | undefined): string =>
+  `/app-icons/${APP_ICON_THEMES.includes(theme as ThemeId) ? theme : "beige"}.png`;
+
+/** The same icon's capsule alone (transparent around it), drawn over `ICON_TILE_BACKGROUND` on the Start button. */
+export const appCapsuleUrl = (theme: string | undefined): string =>
+  `/app-icons/${APP_ICON_THEMES.includes(theme as ThemeId) ? theme : "beige"}-capsule.png`;
+
+/**
+ * The app icon's tile as CSS, so the Start button's tile stretches with the button while the capsule keeps its size:
+ * the bar colour (= the icon's tile) with the icon's diagonal light, OKLab L ± `LIGHT` (0.039) in scripts/gen-app-icons.py.
+ * OKLab, not oklch: WebView2 drops the hue of a near-grey surface (beige) in `oklch(from …)`, and hue 0 turns it pink.
+ */
+export const ICON_TILE_BACKGROUND =
+  "linear-gradient(to bottom right in oklab, oklab(from var(--lb-surface) calc(l + 0.039) a b), oklab(from var(--lb-surface) calc(l - 0.039) a b))";
 
 /** Concentric with the capsule: inner = outer − padding − the pill's 1px border, never under 8px. */
 export const concentric = (radius: number, padding: number): number => Math.max(8, radius - padding - 1);
 
 export const SIZES: Record<SizePreset, SizeTokens> = {
-  compact: { id: "compact", height: 48, padding: 4, gap: 4, unit: 94, radius: 24, cardRadius: concentric(24, 4), icon: 24, font: 11, small: 9, large: 16 },
-  medium: { id: "medium", height: 60, padding: 5, gap: 5, unit: 110, radius: 28, cardRadius: concentric(28, 5), icon: 30, font: 12, small: 10, large: 20 },
-  large: { id: "large", height: 72, padding: 6, gap: 6, unit: 128, radius: 32, cardRadius: concentric(32, 6), icon: 36, font: 13, small: 11, large: 24 },
+  xs: { id: "xs", height: 34, padding: 3, padX: 6, gap: 4, unit: 76, radius: 17, cardRadius: concentric(17, 3), icon: 20, font: 11, small: 9, large: 14 },
+  compact: { id: "compact", height: 40, padding: 4, padX: 8, gap: 5, unit: 86, radius: 20, cardRadius: concentric(20, 4), icon: 24, font: 12, small: 10, large: 15 },
+  medium: { id: "medium", height: 48, padding: 5, padX: 10, gap: 6, unit: 100, radius: 22, cardRadius: concentric(22, 5), icon: 30, font: 13, small: 11, large: 17 },
+  large: { id: "large", height: 58, padding: 6, padX: 12, gap: 7, unit: 116, radius: 22, cardRadius: concentric(22, 6), icon: 36, font: 14, small: 12, large: 19 },
 };
 
-export const SIZE_ORDER: SizePreset[] = ["compact", "medium", "large"];
+export const SIZE_ORDER: SizePreset[] = ["xs", "compact", "medium", "large"];
 
 export function spanWidth(span: "1x1" | "2x1" | "3x1", size: SizeTokens): number {
   const units = span === "1x1" ? 1 : span === "2x1" ? 2 : 3;
@@ -195,14 +292,12 @@ export function applyTheme(themeId: ThemeId, sizeId: SizePreset, accent: string,
     "--lb-backdrop": theme.backdrop,
     "--lb-menu": theme.menu,
     "--lb-shadow": theme.shadow,
+    // « Contour » off: the theme shadow without its inset lips (those read as lines).
+    "--lb-shadow-drop": theme.shadow.split(/,(?![^(]*\))/).filter((p) => !p.includes("inset")).join(",") || "none",
     "--lb-accent": accent,
-    // Base ink tokens: the live-glass pill derives its boosted foreground from these, so a
-    // light-scheme theme (white-glass) keeps dark ink even when the wallpaper is dark.
-    "--lb-text-base": theme.text,
-    "--lb-muted-base": theme.muted,
-    "--lb-faint-base": theme.faint,
     "--lb-height": `${Math.round(size.height * s)}px`,
     "--lb-padding": `${Math.round(size.padding * s)}px`,
+    "--lb-padding-x": `${Math.round(size.padX * s)}px`,
     "--lb-gap": `${Math.round(size.gap * s)}px`,
     "--lb-unit": `${Math.round(size.unit * s)}px`,
     "--lb-radius": `${Math.round(size.radius * s)}px`,
@@ -240,6 +335,8 @@ export interface FrostPreset {
   rim: number;
   /** Luminance-preserving saturation boost of the backdrop. */
   vibrancy: number;
+  /** 1 = paint the whole capsule flat in the solid surface colour (Pure OLED Black, the app-icon themes): the bulge keeps its shape, no rim or haze. */
+  pure?: number;
 }
 
 interface GlassOptics {
@@ -272,17 +369,18 @@ export function frostPreset(themeId: ThemeId | undefined, level: number | undefi
   const o = OPTICS[themeId ?? "liquid-glass"] ?? (OPTICS["liquid-glass"] as GlassOptics);
   const l = Math.min(1, Math.max(0, typeof level === "number" && Number.isFinite(level) ? level : DEFAULT_FROST_LEVEL));
   const t = o.frost[0] + (o.frost[1] - o.frost[0]) * l;
-  // ~45 % less diffusion over the clear half so desktop detail stays sharp, back to full at deep frost.
-  const crisp = 0.55 + 0.45 * t ** 4;
-  const radius = (4 + 164 * t ** 3.6) * crisp; // source px: 2.2 (clear) .. ~3.7 (default) .. ~10 (midpoint) .. 168 (deep)
+  // ~60 % less diffusion over the clear half so desktop detail stays sharp, back to full at deep frost.
+  const crisp = 0.4 + 0.6 * t ** 4;
+  // 2 source px floor = one Kawase level at 0.5 px, the sharpest band: ~2.1 (clear) .. ~2.4 (default) .. 168 (deep)
+  const radius = 2 + (0.3 + 164 * t ** 3.6) * crisp;
   const levels = Math.min(6, Math.max(2, Math.ceil(Math.log2(radius / 3))));
   return {
     levels,
     offset: radius / 2 ** levels,
     gauss: (1 + 5.5 * t ** 2.5) * crisp,
-    tint: 0.015 + 0.1 * t + 0.4 * t ** 3, // thinner veil over the clear half, same deep-frost ceiling
+    tint: 0.008 + 0.06 * t + 0.447 * t ** 3, // thinner veil over the clear half, same deep-frost ceiling
     tintRgb: o.tintRgb,
-    refraction: (26 - 13 * t) * o.refraction,
+    refraction: (40 - 18 * t) * o.refraction,
     clarity: 0.9 * (1 - t) ** 1.5,
     rim: (1.15 - 0.5 * t) * o.rim,
     vibrancy: o.vibrancy,
@@ -292,14 +390,14 @@ export function frostPreset(themeId: ThemeId | undefined, level: number | undefi
 /**
  * Adaptive diffusion over bright backdrops. `bright` 0..1 (from the eased luminance behind the pill):
  * clear glass over a white document or web page let the text behind it read through and compete with
- * the dock's own type, so the blur grows by up to ~14 source px there (a deeply frosted preset barely
+ * the dock's own type, so the blur grows by up to ~5 source px there (a deeply frosted preset barely
  * changes). Dark and colourful wallpapers (bright = 0) keep the preset untouched. Same Kawase band rule
  * as `frostPreset`.
  */
 export function brightDiffusion(f: FrostPreset, bright: number): FrostPreset {
   const b = Math.min(1, Math.max(0, bright));
   if (b === 0) return f;
-  const radius = f.offset * 2 ** f.levels + 14 * b;
+  const radius = f.offset * 2 ** f.levels + 5 * b;
   const levels = Math.min(6, Math.max(2, Math.ceil(Math.log2(radius / 3))));
-  return { ...f, levels, offset: radius / 2 ** levels, gauss: f.gauss + 1.5 * b };
+  return { ...f, levels, offset: radius / 2 ** levels, gauss: f.gauss + 0.6 * b };
 }

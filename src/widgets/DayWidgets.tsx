@@ -31,7 +31,7 @@ function timelineWindow(dayStart: number, events: { start: number; end: number }
 export function DayTimelineWidget({ span }: WidgetProps) {
   const { t } = useI18n();
   const view = useProvider<CalendarData>("calendar");
-  const nowMs = useNow(30_000);
+  const nowMs = useNow(60_000); // minute countdown; aligned ticks flip it on time
   const now = new Date(nowMs);
   const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const dayEnd = dayStart + 24 * HOUR;
