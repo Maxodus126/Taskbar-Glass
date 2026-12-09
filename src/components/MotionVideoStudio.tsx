@@ -510,15 +510,16 @@ export function MotionVideoStudio() {
         const delta = (now - lastTimeRef.current) / 1000;
         lastTimeRef.current = now;
 
-        setCurrentTime((prev) => {
-          const next = prev + delta * playbackSpeed;
-          if (next >= DURATION) {
-            setIsPlaying(false);
-            return 0;
-          }
-          playSoundAtTime(next);
-          return next;
-        });
+        const nextTime = currentTime + delta * playbackSpeed;
+        let clamped: number;
+        if (nextTime >= DURATION) {
+          clamped = 0;
+          setIsPlaying(false);
+        } else {
+          clamped = nextTime;
+          playSoundAtTime(nextTime);
+        }
+        setCurrentTime(clamped);
 
         animFrameRef.current = requestAnimationFrame(tick);
       };

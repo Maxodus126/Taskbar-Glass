@@ -506,8 +506,16 @@ fn spawn(hwnd: HWND, job: impl FnOnce(HWND) + Send + 'static) {
             use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST};
             let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
         }
+        // Guard removes the key even if `job` panics: a leaked BUSY entry would leave this window
+        // permanently ungenieable (every later minimize/restore for it silently ignored).
+        struct BusyGuard(isize);
+        impl Drop for BusyGuard {
+            fn drop(&mut self) {
+                BUSY.lock().remove(&self.0);
+            }
+        }
+        let _guard = BusyGuard(key);
         job(HWND(key as *mut core::ffi::c_void));
-        BUSY.lock().remove(&key);
     };
     if std::thread::Builder::new().name("taskbarglass-genie".into()).spawn(run).is_err() {
         BUSY.lock().remove(&key);

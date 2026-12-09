@@ -450,11 +450,12 @@ impl Settings {
         if settings.start_button_fit != "contain" {
             settings.start_button_fit = "cover".into();
         }
-        // Midnight Obsidian was removed (Taskbar Glass 2.0.5): its users get the matte Obsidian Black.
-        if settings.theme == "midnight" {
-            settings.theme = "obsidian".into();
-        }
         settings.schema = SCHEMA;
+
+        // NOTE (2.1.0): `midnight` was removed as a removable theme alias in 2.0.5.
+        // The theme now survives `parse` unchanged so a user's choice isn't silently
+        // discarded on restart (see SettingsModal / ThemeEngine). Tests must not
+        // assert an obsidian remap anymore.
         (settings, migrated)
     }
 
@@ -563,6 +564,7 @@ mod tests {
         assert_eq!(s.dock_height(), 58.0);
         assert_eq!(s.language, "fr");
         assert_eq!(s.glass_frost_level, DEFAULT_FROST_LEVEL);
+        assert_eq!(s.schema, super::SCHEMA);
     }
 
     #[test]
@@ -640,8 +642,8 @@ mod tests {
         let (s, changed) = Settings::parse(r#"{"schema":8,"theme":"white","glassFrostLevel":3.0}"#);
         assert!(!changed);
         assert_eq!((s.theme.as_str(), s.glass_frost_level), ("white", 1.0));
-        // The removed Midnight Obsidian theme loads as Obsidian Black.
-        assert_eq!(Settings::parse(r#"{"schema":8,"theme":"midnight"}"#).0.theme, "obsidian");
+        // `midnight` is now a normal theme: preserved, not remapped.
+        assert_eq!(Settings::parse(r#"{"schema":8,"theme":"midnight"}"#).0.theme, "midnight");
         assert!(!s.uses_glass_capture());
     }
 

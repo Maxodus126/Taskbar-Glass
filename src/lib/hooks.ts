@@ -65,11 +65,24 @@ export function useSettings(): Settings | null {
   return useHub((s) => s.settings);
 }
 
-export async function patchSettings(mutate: (s: Settings) => Settings): Promise<Settings | null> {
-  const current = getHub().settings ?? (await ipc.getSettings());
-  const next = mutate(structuredClone(current));
-  setHub({ settings: next });
-  return ipc.updateSettings(next);
+// Serialized so two overlapping patches (fast theme clicks, two windows) cannot
+// interleave: each patch reads the latest hub settings, writes optimistically,
+// and adopts the backend's echoed document before the next patch runs.
+let settingsWriteChain: Promise<unknown> = Promise.resolve();
+
+export function patchSettings(mutate: (s: Settings) => Settings): Promise<Settings | null> {
+  settingsWriteChain = settingsWriteChain
+    .catch(() => undefined)
+    .then(async () => {
+      const current = getHub().settings ?? (await ipc.getSettings());
+      const next = mutate(structuredClone(current));
+      setHub({ settings: next });
+      const saved = await ipc.updateSettings(next);
+      if (saved) setHub({ settings: saved });
+      return saved;
+    })
+    .catch(() => null);
+  return settingsWriteChain as Promise<Settings | null>;
 }
 
 export interface ProviderView<T> {

@@ -85,6 +85,8 @@ export function PanelBackdrop(props: { onState: (state: BackdropState) => void }
         fetched = seq;
       } catch (err) {
         console.warn("[taskbarglass] settings backdrop fetch failed", err);
+        // Do not retry on error: a permanently failing capture endpoint would spin forever.
+        wanted = seq;
       } finally {
         inflight = false;
         if (wanted !== fetched) void pull();

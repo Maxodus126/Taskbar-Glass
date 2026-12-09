@@ -297,13 +297,18 @@ export function DockContainer() {
     ro.observe(pill);
     report();
     pill.addEventListener("transitionend", settled);
-    const off = subscribe("dock:layout", () => window.setTimeout(() => report(), 50));
+    let layoutTimer: number | undefined;
+    const off = subscribe("dock:layout", () => {
+      if (layoutTimer !== undefined) window.clearTimeout(layoutTimer);
+      layoutTimer = window.setTimeout(() => report(), 50);
+    });
     const t = window.setInterval(() => report(true), 2000);
     return () => {
       ro.disconnect();
       pill.removeEventListener("transitionend", settled);
       off();
       window.clearInterval(t);
+      if (layoutTimer !== undefined) window.clearTimeout(layoutTimer);
     };
   }, [glass, liveHere, position, settings?.size]);
 
