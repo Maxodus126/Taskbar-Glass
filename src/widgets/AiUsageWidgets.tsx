@@ -252,7 +252,7 @@ function AiUsageWidget(props: WidgetProps & { providerId: ProviderId; name: stri
     return <ProviderState span={span} providerId={providerId} glyph={glyph} name={name} status={view.status} error={view.error} />;
   }
   const peak = Math.max(0, ...data.tiers.map((tier) => tier.percent));
-  const alert = aiAlertLevel(peak, settings?.automations.aiLimitWarning);
+  const alert = aiAlertLevel(peak, settings?.automations?.aiLimitWarning);
   const balance =
     data.balance === undefined || data.budget === undefined
       ? undefined

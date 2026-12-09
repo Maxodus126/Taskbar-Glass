@@ -107,25 +107,26 @@ fn capture(hwnd: HWND) -> Option<String> {
         };
         let old = SelectObject(dc, bitmap.into());
         let printed = PrintWindow(hwnd, dc, PW_RENDERFULLCONTENT).as_bool();
-        let pixels = if printed && !bits.is_null() {
-            Some(std::slice::from_raw_parts(bits as *const u8, (w * h * 4) as usize).to_vec())
-        } else {
-            None
-        };
-        SelectObject(dc, old);
-        let _ = DeleteObject(bitmap.into());
-        let _ = DeleteDC(dc);
-        let pixels = pixels?;
-
+        if !printed || bits.is_null() {
+            SelectObject(dc, old);
+            let _ = DeleteObject(bitmap.into());
+            let _ = DeleteDC(dc);
+            return None;
+        }
+        // Copy straight out of the DIB (alive until `bitmap` is deleted below): no intermediate full
+        // buffer. GDI leaves alpha undefined, so the thumbnail is forced opaque.
+        let pixels = std::slice::from_raw_parts(bits as *const u8, (w * h * 4) as usize);
         let (cl, ct, cw, ch) = crop;
         let mut rgba = Vec::with_capacity((cw * ch * 4) as usize);
         for y in ct..ct + ch {
             let row = &pixels[((y * w + cl) * 4) as usize..((y * w + cl + cw) * 4) as usize];
             for p in row.chunks_exact(4) {
-                // GDI leaves alpha undefined: the thumbnail is opaque.
                 rgba.extend_from_slice(&[p[2], p[1], p[0], 255]);
             }
         }
+        SelectObject(dc, old);
+        let _ = DeleteObject(bitmap.into());
+        let _ = DeleteDC(dc);
         if is_blank(&rgba) {
             return None;
         }

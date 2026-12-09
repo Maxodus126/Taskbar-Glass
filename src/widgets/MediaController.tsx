@@ -70,8 +70,16 @@ export function MiniPlayer() {
     // Moves until the restored spot is applied are ours, not a drop by the user.
     let restoring = true;
     window.setTimeout(() => (restoring = false), 800);
+    let x = 0;
+    let y = 0;
     if (saved) {
-      const { x, y } = JSON.parse(saved) as { x: number; y: number };
+      try {
+        const pos = JSON.parse(saved) as { x: number; y: number };
+        x = pos.x;
+        y = pos.y;
+      } catch {
+        // corrupt saved position: keep the default spot
+      }
       // A spot on a screen that is gone (unplugged, resolution change) would open it off-screen: keep the default.
       void availableMonitors()
         .then((screens) => {

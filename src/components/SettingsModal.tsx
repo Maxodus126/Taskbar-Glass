@@ -1256,7 +1256,7 @@ function SignIn({ provider, names }: { provider: AccountStatus["provider"]; name
   const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const settings = useSettings();
-  const useCli = settings?.providers.useLocalCliCredentials;
+  const useCli = settings?.providers?.useLocalCliCredentials;
   const providerStatus = useHub((s) => s.providers[provider]?.status);
 
   useEffect(() => {
@@ -1614,7 +1614,7 @@ const ISSUE_BODY_MAX = 60_000;
 function reportMarkdown(what: string, steps: string, snapshot: Record<string, unknown>): string {
   const pretty = JSON.stringify(snapshot, null, 2);
   const head = ["### What happened", what.trim() || "_(not filled in)_", "", "### Steps to reproduce", steps.trim() || "_(not filled in)_", ""];
-  const tail = (json: string) => ["<details><summary>System & Lucent State Snapshot</summary>", "", "```json", json, "```", "", "</details>"];
+  const tail = (json: string) => ["<details><summary>System & Taskbar Glass State Snapshot</summary>", "", "```json", json, "```", "", "</details>"];
   const full = [...head, ...tail(pretty)].join("\n");
   return full.length <= ISSUE_BODY_MAX ? full : [...head, ...tail(JSON.stringify(snapshot))].join("\n");
 }
@@ -1816,11 +1816,11 @@ function useNavBadges(s: Settings | null): Partial<Record<Tab, string>> {
   const live = (id: ProviderId) => ["ok", "simulated"].includes(providers[id]?.status ?? "");
   const accounts = AI_PROVIDERS.filter(live).length;
   const events = (providers.calendar?.data as { events?: unknown[] } | null | undefined)?.events?.length ?? 0;
-  const rules = Object.values(s.automations).filter((r) => (r as { enabled?: boolean }).enabled).length;
+  const rules = Object.values(s.automations ?? {}).filter((r) => (r as { enabled?: boolean }).enabled).length;
   return {
     accounts: accounts ? String(accounts) : undefined,
     calendar: events ? String(events) : undefined,
-    automations: `${rules}/${Object.keys(s.automations).length}`,
+    automations: `${rules}/${Object.keys(s.automations ?? {}).length}`,
   };
 }
 
@@ -1892,7 +1892,7 @@ export function SettingsModal() {
     return () => window.clearTimeout(timer);
   }, [settings]);
 
-  // An answer stays a few seconds; « Installing… » stays until the installer closes Lucent.
+  // An answer stays a few seconds; « Installing… » stays until the installer closes Taskbar Glass.
   useEffect(() => {
     if (!updateCheck || updateCheck.checking || updateCheck.installing) return;
     const timer = window.setTimeout(() => setUpdateCheck(null), 5000);
@@ -1959,7 +1959,7 @@ export function SettingsModal() {
         >
           <div data-tauri-drag-region className="flex items-center gap-2 px-1 pt-0.5">
             <img src={appIconUrl(settings?.theme)} alt="" width={26} height={26} className="rounded-[7px]" draggable={false} />
-            <span data-tauri-drag-region className="text-[15px] font-bold tracking-tight">Lucent</span>
+            <span data-tauri-drag-region className="text-[15px] font-bold tracking-tight">Taskbar Glass</span>
             <button
               type="button"
               onClick={checkUpdate}

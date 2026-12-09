@@ -20,7 +20,7 @@ import type {
   UpcomingEvent,
 } from "../types/taskbarglass";
 
-// Pre-rename localStorage keys, kept so alert history survives the Lucent rename.
+// Pre-rename localStorage keys, kept so alert history survives the Taskbar Glass rename.
 const FIRED_KEY = "winglass.automation.fired.v1";
 const REVENUE_KEY = "winglass.automation.revenue.v1";
 const BURN_KEY = "winglass.automation.burn.v1";
