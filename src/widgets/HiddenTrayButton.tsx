@@ -1,12 +1,12 @@
 // « Afficher les icônes cachées »: one rounded glass tile with a chevron (^ docked at the bottom, v at
 // the top), directly left of the clock tile. No tray icon lives in the bar itself; the chevron opens
-// a dark frosted card floating 10px above it with every notification-area app, lucent included,
+// a dark frosted card floating 10px above it with every notification-area app, taskbarglass included,
 // in a 5-column grid of crisp icons (name tooltip on hover).
 //
-// Left click opens / restores the app. Right click opens lucent's own glass menu (app icon + name,
+// Left click opens / restores the app. Right click opens taskbarglass's own glass menu (app icon + name,
 // Ouvrir · Paramètres · Quitter). Everything acts on the application itself (win32/tray_icons.rs):
-// the Windows taskbar, its tray and its overflow flyout are never shown or clicked. lucent's own
-// entry opens lucent's Settings modal or runs the restore-taskbar-and-quit path.
+// the Windows taskbar, its tray and its overflow flyout are never shown or clicked. taskbarglass's own
+// entry opens taskbarglass's Settings modal or runs the restore-taskbar-and-quit path.
 
 import { AppWindow, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ExternalLink, Power, Settings, type LucideIcon } from "lucide-react";
 import { createPortal } from "react-dom";
@@ -291,7 +291,7 @@ export function HiddenTrayButton({ preview: previewProp }: WidgetProps) {
                     run(icon, "open");
                   }}
                   onContextMenu={(e) => {
-                    // lucent's own menu for the app, never the Windows tray.
+                    // taskbarglass's own menu for the app, never the Windows tray.
                     e.preventDefault();
                     e.stopPropagation();
                     // The card stays open under the menu: quitting several apps in a row.

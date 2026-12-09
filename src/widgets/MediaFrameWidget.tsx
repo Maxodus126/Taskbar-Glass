@@ -1,6 +1,6 @@
 // « Cadre image »: an AIO-screen-style tile showing the user's GIF / WebP / PNG / JPG (or a looping
 // preset) in a concentric glass frame. Files are copied by the backend into
-// %APPDATA%\lucent\widget_media and served as wgmedia://; SQLite keeps only the settings (notes
+// %APPDATA%\taskbarglass\widget_media and served as wgmedia://; SQLite keeps only the settings (notes
 // table, key `media-frame:<instance>`). The image is unmounted while the dock is hidden, so a GIF
 // costs no decoding and no memory behind a fullscreen app.
 

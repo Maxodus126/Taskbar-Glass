@@ -184,7 +184,12 @@ pub fn init() {
             ORIGINAL_STATE.store(previous.original_state, Ordering::SeqCst);
         } else {
             let state = get_state();
+            // The owner is dead (or a stale file from a hard kill): take over the state file and make
+            // sure we do not leave the taskbar hidden behind a ghost instance.
+            show_all();
+            set_state(state & (ABS_AUTOHIDE | ABS_ALWAYSONTOP));
             ORIGINAL_STATE.store(state & (ABS_AUTOHIDE | ABS_ALWAYSONTOP), Ordering::SeqCst);
+            persist_original(state & (ABS_AUTOHIDE | ABS_ALWAYSONTOP));
         }
     } else {
         let state = get_state();

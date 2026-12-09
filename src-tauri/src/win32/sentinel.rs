@@ -315,5 +315,8 @@ pub fn start(callback: Callback) {
             let _ = UnregisterHotKey(Some(hwnd), HOTKEY_REPORT_ID);
             let _ = DestroyWindow(hwnd);
         })
-        .expect("spawn sentinel thread");
+        .unwrap_or_else(|err| {
+            eprintln!("[taskbarglass] could not spawn sentinel thread: {err}");
+            std::thread::spawn(|| {})
+        });
 }

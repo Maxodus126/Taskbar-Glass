@@ -1,12 +1,12 @@
-// Recipes (`.lucent-recipe.json`): a dock layout + appearance settings in one shareable file.
+// Recipes (`.taskbarglass-recipe.json`): a dock layout + appearance settings in one shareable file.
 // Imported files are untrusted: only whitelisted settings with the right type and range are taken,
 // unknown widgets / spans are dropped, and nothing else in the file (accounts, paths, secrets) is read.
 
 import type { DockPosition, GlassTint, LayoutItem, Settings, SizePreset, Span, ThemeId } from "../types/taskbarglass";
 
-export const RECIPE_FORMAT = "lucent-recipe";
-/** Files exported under the former names (WinGloss, WinGlass) still import. */
-const LEGACY_RECIPE_FORMATS: readonly unknown[] = ["wingloss-recipe", "winglass-recipe"];
+export const RECIPE_FORMAT = "taskbarglass-recipe";
+/** Files exported under the former names (WinGloss, WinGlass, Lucent) still import. */
+const LEGACY_RECIPE_FORMATS: readonly unknown[] = ["wingloss-recipe", "winglass-recipe", "lucent-recipe"];
 export const RECIPE_VERSION = 1;
 const MAX_ITEMS = 60;
 const MAX_BYTES = 256 * 1024;

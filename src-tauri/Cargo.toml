@@ -1,6 +1,6 @@
 [package]
 name = "taskbarglass"
-version = "2.1.0"
+version = "2.1.1"
 description = "Floating smart widget dock for Windows"
 authors = ["Taskbar Glass contributors"]
 license = "MIT"

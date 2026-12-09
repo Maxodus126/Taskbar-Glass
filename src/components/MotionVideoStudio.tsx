@@ -445,7 +445,7 @@ export function MotionVideoStudio() {
       ctx.scale(scaleLogo, scaleLogo);
 
       // Icon Glass Tile
-      drawLucentIcon(ctx, 0, 0, 260, t5);
+      drawTaskbarGlassIcon(ctx, 0, 0, 260, t5);
       ctx.restore();
 
       // Brand Typography
@@ -925,7 +925,7 @@ function drawDockWithWidgets(
 const brandIcon = new Image();
 brandIcon.src = "/favicon.svg";
 
-function drawLucentIcon(
+function drawTaskbarGlassIcon(
   ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,

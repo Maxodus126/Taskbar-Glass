@@ -1,4 +1,4 @@
-// Integrated launcher: replaces the Windows Search (Win+S) overlay, which never opens over lucent.
+// Integrated launcher: replaces the Windows Search (Win+S) overlay, which never opens over taskbarglass.
 // The backend indexes Start Menu / Desktop shortcuts and App Paths executables
 // (`search_installed_apps`, fuzzy + prefix: "riot" -> Client Riot, VALORANT, League of Legends);
 // results render in a frosted popover directly above (or below, top dock) the search card.
@@ -109,7 +109,7 @@ export function SearchWidget({ span, preview, palette }: WidgetProps & { palette
   /** 1x1: the flyout (with the input) is open. */
   const [expanded, setExpanded] = useState(isPalette);
   const settings = useSettings();
-  // The Lucent menu takes the Windows key when both are on.
+  // The Taskbar Glass menu takes the Windows key when both are on.
   const winKey = settings?.winKeySearch === true && settings.winKeyMenu !== true;
 
   useEffect(() => (preview || isPalette || isExtraDock || !winKey ? undefined : acquireWinKey()), [preview, isPalette, winKey]);

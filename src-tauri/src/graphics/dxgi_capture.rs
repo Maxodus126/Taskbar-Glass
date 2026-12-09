@@ -998,7 +998,10 @@ pub fn start(app: AppHandle) {
                 }
             }
         })
-        .expect("spawn DXGI capture thread");
+        .unwrap_or_else(|err| {
+            eprintln!("[taskbarglass] could not spawn DXGI capture thread: {err}");
+            std::thread::spawn(|| {})
+        });
 }
 
 #[cfg(test)]

@@ -193,7 +193,6 @@ function Bento({ children }: { children: ReactNode }) {
   return <div className="grid grid-cols-2 gap-3">{children}</div>;
 }
 
-const SUPPORT_URL = "https://ko-fi.com/ayoubyone";
 
 function Row(props: { label: string; hint?: string; children: ReactNode }) {
   return (
@@ -589,8 +588,8 @@ function GeneralTab({ s }: { s: Settings }) {
       </Section>
       <Section title={t("settings.support")}>
         <Row label={t("settings.supportLabel")} hint={t("settings.supportHint")}>
-          <button className="lgs-violet lb-focus flex items-center gap-1 rounded-full border-none px-3 py-1 text-[12px] font-semibold" onClick={() => void ipc.openTarget(SUPPORT_URL)}>
-            <Coffee size={12} /> Ko-fi
+          <button className="lgs-violet lb-focus flex items-center gap-1 rounded-full border-none px-3 py-1 text-[12px] font-semibold" onClick={() => void ipc.openTarget("https://github.com/Maxodus126/Taskbar-Glass/releases/latest")}>
+            <Coffee size={12} /> {t("settings.supportLabel")}
           </button>
         </Row>
         <Row label={t("report.title")} hint={t("report.rowHint")}>
@@ -1008,7 +1007,7 @@ function RecipeStrip({ layout }: { layout: Recipe["layout"] }) {
   );
 }
 
-/** Settings › Modules: recipes (starter presets, import / export `.lucent-recipe.json`) and the module list
+/** Settings › Modules: recipes (starter presets, import / export `.taskbarglass-recipe.json`, legacy `.lucent-recipe.json` still imports) and the module list
  *  (switch a widget module off: it leaves the dock and the picker, its place in the layout is kept). */
 function ModulesTab({ s }: { s: Settings }) {
   const i18n = useI18n();

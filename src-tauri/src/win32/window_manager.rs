@@ -896,7 +896,10 @@ pub fn start_hit_testing() {
             let near = hit_test_tick();
             std::thread::sleep(if near { HIT_TEST_EVERY } else { HIT_TEST_IDLE_EVERY });
         })
-        .expect("spawn hit-test thread");
+        .unwrap_or_else(|err| {
+            eprintln!("[taskbarglass] could not spawn hit-test thread: {err}");
+            std::thread::spawn(|| {})
+        });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1841,7 +1844,10 @@ pub fn start_fullscreen_watch(app: AppHandle) {
                 }
             }
         })
-        .expect("spawn fullscreen watcher");
+        .unwrap_or_else(|err| {
+            eprintln!("[taskbarglass] could not spawn fullscreen watcher: {err}");
+            std::thread::spawn(|| {})
+        });
 }
 
 /// The main dock is slid away by auto-hide (mirrors the last `emit_hidden`), for the bug report.

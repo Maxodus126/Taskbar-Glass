@@ -156,7 +156,10 @@ static STA: Lazy<Mutex<std::sync::mpsc::Sender<StaJob>>> = Lazy::new(|| {
             }
             unsafe { CoUninitialize() };
         })
-        .expect("spawn shell STA thread");
+        .unwrap_or_else(|err| {
+            eprintln!("[taskbarglass] could not spawn shell STA thread: {err}");
+            std::thread::spawn(|| {})
+        });
     Mutex::new(tx)
 });
 

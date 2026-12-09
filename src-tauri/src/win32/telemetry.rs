@@ -539,7 +539,10 @@ pub fn start(app: AppHandle) {
                 }
             }
         })
-        .expect("spawn telemetry thread");
+        .unwrap_or_else(|err| {
+            eprintln!("[taskbarglass] could not spawn telemetry thread: {err}");
+            std::thread::spawn(|| {})
+        });
 }
 
 // ---------------------------------------------------------------------------------------------

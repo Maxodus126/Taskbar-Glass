@@ -64,7 +64,7 @@ function calendarColor(name: string | null): string {
   if (n.includes("icloud")) return "#FF453A";
   if (n.includes("outlook") || n.includes("office")) return "#0A84FF";
   if (n.includes("google") || n.includes("gmail")) return EVENT_BLUE;
-  if (n === "lucent") return "#30D158";
+  if (n === "taskbarglass" || n === "lucent") return "#30D158";
   const palette = [EVENT_BLUE, ALL_DAY_PURPLE, "#14B8A6", "#F59E0B", "#EC4899"];
   let h = 0;
   for (const c of n) h = (h * 31 + c.charCodeAt(0)) >>> 0;

@@ -637,7 +637,10 @@ pub fn start(app: AppHandle) {
     std::thread::Builder::new()
         .name("taskbarglass-media".into())
         .spawn(move || run(app, rx))
-        .expect("spawn media thread");
+        .unwrap_or_else(|err| {
+            eprintln!("[taskbarglass] could not spawn media thread: {err}");
+            std::thread::spawn(|| {})
+        });
 }
 
 #[cfg(test)]

@@ -591,7 +591,10 @@ pub fn start(app: AppHandle) {
     if TX.set(Mutex::new(tx)).is_err() {
         return;
     }
-    std::thread::Builder::new().name("taskbarglass-audio".into()).spawn(move || run(rx)).expect("spawn audio thread");
+    std::thread::Builder::new().name("taskbarglass-audio".into()).spawn(move || run(rx)).unwrap_or_else(|err| {
+        eprintln!("[taskbarglass] could not spawn audio thread: {err}");
+        std::thread::spawn(|| {})
+    });
 }
 
 #[cfg(test)]

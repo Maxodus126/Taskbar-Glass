@@ -133,7 +133,7 @@ export function useMedia(): MediaState {
 }
 
 /** Persisted per-widget UI state (pomodoro progress, stopwatch, etc.).
- *  Existing keys keep their `winglass.` prefix: renaming one would drop the state saved before the Lucent rename. */
+ *  Existing keys keep their `winglass.` prefix: renaming one would drop the state saved before the Taskbar Glass rename. */
 export function useLocalState<T>(key: string, initial: T): [T, (v: T | ((p: T) => T)) => void] {
   const [value, setValue] = useState<T>(() => {
     try {

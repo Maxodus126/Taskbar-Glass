@@ -398,10 +398,10 @@ fn open_search() {
     let _ = app.emit("winkey:press", press);
     std::thread::sleep(ANSWER_WAIT);
     if ANSWERED.load(Ordering::SeqCst) < press {
-        // Nothing on screen takes the key (with the taskbar hidden, the PC had no Start at all): Windows gets it back
-        // until the dock asks for it again, and Start opens for this press (Ctrl+Esc, injected, so no hook holds it).
+        // The dock did not answer in time (renderer hung, modal, etc.): hand this one press back to
+        // Windows so Start opens, but do NOT disable the hook permanently — the next lone Win press
+        // will try again once the dock answers.
         super::exit_log("the dock did not answer the Windows key: Start handed back to Windows");
-        set_enabled(app, None);
         send(&[(VK_CONTROL, 0, false, false), (VK_ESCAPE, 0, false, false), (VK_ESCAPE, 0, true, false), (VK_CONTROL, 0, true, false)]);
     }
 }
