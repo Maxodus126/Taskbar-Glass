@@ -8,7 +8,7 @@
 
 **A floating, liquid-glass smart dock for Windows 10/11 — a taskbar replacement that bends your wallpaper live.**
 
-[![Version](https://img.shields.io/badge/version-1.0.2-8b5cf6?style=flat-square)](#)
+[![Version](https://img.shields.io/badge/version-2.1.2-8b5cf6?style=flat-square)](#)
 [![Platform](https://img.shields.io/badge/platform-Windows_10%2F11-1e6fe0?style=flat-square)](#)
 [![License](https://img.shields.io/badge/license-MIT-22c55e?style=flat-square)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-1.8+-e57373?style=flat-square)](#)
@@ -69,7 +69,7 @@ Taskbar Glass replaces the Windows taskbar with a slim, always-available dock th
 
 ## Installation
 
-Download `Taskbar.Glass_1.0.2_x64-setup.exe` (NSIS) or `Taskbar.Glass_1.0.2_x64_en-US.msi` from the latest [release](https://github.com/Maxodus126/Taskbar-Glass/releases/latest). Both installers walk you through the **End User License Agreement** before installing — read it and click **I Agree** to continue.
+Download `Taskbar.Glass_2.1.2_x64-setup.exe` (NSIS) or `Taskbar.Glass_2.1.2_x64_en-US.msi` from the latest [release](https://github.com/Maxodus126/Taskbar-Glass/releases/latest). Both installers walk you through the **End User License Agreement** before installing — read it and click **I Agree** to continue.
 
 The app is unsigned. If SmartScreen warns, click **More info** → **Run anyway**.
 
@@ -91,7 +91,7 @@ Uninstall from **Settings → Apps → Installed apps → Taskbar Glass → Unin
 Each release notes list the SHA-256 hash of the installers:
 
 ```powershell
-Get-FileHash .\Taskbar.Glass_1.0.2_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Taskbar.Glass_2.1.2_x64-setup.exe -Algorithm SHA256
 ```
 
 Update installers are additionally signed; the signature file `.sig` is published next to each installer.
