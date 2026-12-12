@@ -27,7 +27,7 @@ pub const STARTUP_TRIM_DELAY: Duration = Duration::from_secs(10);
 pub const WINDOW_CLOSE_TRIM_DELAY: Duration = Duration::from_millis(1500);
 /// A trim due while the dock is in use waits this long, at most `MAX_POSTPONE` times in a row
 /// (5 min: a stuck hold must never stop trimming for good).
-const BUSY_RETRY: Duration = Duration::from_secs(30);
+pub const BUSY_RETRY: Duration = Duration::from_secs(30);
 const MAX_POSTPONE: u32 = 10;
 
 static REQUESTS: OnceCell<Mutex<Sender<Duration>>> = OnceCell::new();

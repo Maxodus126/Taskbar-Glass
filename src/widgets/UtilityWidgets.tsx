@@ -230,7 +230,7 @@ export function TodosWidget({ span, instance, preview }: WidgetProps) {
         </form>
         {error && <div className="mb-1 text-[11px]" style={{ color: "var(--lb-red)" }}>{error}</div>}
         <div className="lb-thin-scroll flex max-h-[280px] flex-col gap-0.5 overflow-y-auto">
-          {todos.length === 0 && <div className="py-2 lb-muted">{t("todos.empty")}</div>}
+          {shown.length === 0 && <div className="py-2 lb-muted">{t("todos.empty")}</div>}
           {todos.map((todo) => (
             <div key={todo.id} className="group flex items-center gap-2 rounded-lg px-1.5 py-1 hover:bg-[var(--lb-card)]">
               <button

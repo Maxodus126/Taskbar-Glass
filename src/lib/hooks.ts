@@ -46,7 +46,6 @@ export function usePolled<T>(load: () => Promise<T>, everyMs: number, enabled: b
   useEffect(() => {
     if (!enabled || hidden) return;
     let alive = true;
-    // An unchanged answer keeps the current value: no re-render of the widget (and its flyout) every tick.
     const run = () =>
       void load()
         .then((v) => alive && setValue((prev) => (prev !== null && JSON.stringify(prev) === JSON.stringify(v) ? prev : v)))

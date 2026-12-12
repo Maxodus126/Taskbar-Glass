@@ -303,12 +303,18 @@ export function subscribe<K extends keyof AppEvents>(event: K, handler: (payload
   let disposed = false;
   let unlisten: UnlistenFn | null = null;
   void on(event, handler).then((fn) => {
-    if (disposed) fn();
-    else unlisten = fn;
+    if (disposed) {
+      fn();
+    } else {
+      unlisten = fn;
+    }
   });
   return () => {
     disposed = true;
-    if (unlisten) unlisten();
+    if (unlisten) {
+      unlisten();
+      unlisten = null;
+    }
   };
 }
 
