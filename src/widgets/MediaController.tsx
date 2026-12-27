@@ -77,18 +77,15 @@ export function MiniPlayer() {
     }
     const win = getCurrentWindow();
     // Moves until the restored spot is applied are ours, not a drop by the user.
-    let restoring = true;
-    window.setTimeout(() => (restoring = false), 800);
-    let x = 0;
-    let y = 0;
-    if (saved) {
-      try {
-        const pos = JSON.parse(saved) as { x: number; y: number };
-        x = pos.x;
-        y = pos.y;
-      } catch {
-        // corrupt saved position: keep the default spot
-      }
+    let restoring = false;
+    let restoreTimer = 0;
+    const restore = () => {
+      const saved = localStorage.getItem(POSITION_KEY);
+      restoring = true;
+      window.clearTimeout(restoreTimer);
+      restoreTimer = window.setTimeout(() => (restoring = false), 800);
+      if (!saved) return;
+      const { x, y } = JSON.parse(saved) as { x: number; y: number };
       // A spot on a screen that is gone (unplugged, resolution change) would open it off-screen: keep the default.
       void availableMonitors()
         .then(async (screens) => {
@@ -98,11 +95,17 @@ export function MiniPlayer() {
           await settle(x, y, false);
         })
         .catch(() => undefined);
-    }
+    };
     // Once it rests (no move for 350 ms): give it back its own size (crossing to a screen with another scale
     // rescaled it and cut the pill down to its bottom edge), keep it whole on the screen it landed on, then tell
     // the dock where it landed: dropped on the bar, it goes back in.
-    const settle = async (x: number, y: number) => {
+    const settle = async (x: number, y: number, dropped = true) => {
+      // Resting with the button still down: the drag goes on.
+      if (await ipc.primaryButtonDown().catch(() => false)) {
+        window.clearTimeout(rest);
+        rest = window.setTimeout(() => void win.outerPosition().then((p) => settle(p.x, p.y, dropped)), 150);
+        return;
+      }
       await win.setSize(new LogicalSize(MINI_W, MINI_H)).catch(() => undefined);
       const size = await win.outerSize();
       const screen = await monitorFromPoint(x + size.width / 2, y + size.height / 2).catch(() => null);
@@ -118,7 +121,7 @@ export function MiniPlayer() {
           y = ny;
         }
       }
-      void broadcast("miniplayer:dropped", { x, y, width: size.width, height: size.height });
+      if (dropped) void broadcast("miniplayer:dropped", { x, y, width: size.width, height: size.height });
     };
     let rest = 0;
     const off = win.onMoved(({ payload }) => {

@@ -30,17 +30,18 @@ const SAMPLE: TrayIcon[] = [
   { id: "s3", name: "AMD Software", exe: "", iconPng: null, isHiddenOverflow: true, isSelf: false, hasMenu: false },
 ];
 
-/** Card geometry: 5 columns of 24px icons, 8px gaps, 10px padding (about half the first 30 / 22 / 22 card). */
+/** Card geometry: 5 columns of 16px icons (the size of a Windows tray icon) in 24px cells, 2px gaps, 6px padding. */
 const COLUMNS = 5;
-const ICON = 24;
-const GAP = 8;
-const PAD = 10;
-const CARD_WIDTH = COLUMNS * ICON + (COLUMNS - 1) * GAP + 2 * PAD + 2;
+const ICON = 16;
+const CELL = 24;
+const GAP = 2;
+const PAD = 6;
+const CARD_WIDTH = COLUMNS * CELL + (COLUMNS - 1) * GAP + 2 * PAD + 2;
 /** While the card is open the list is refreshed this often. */
 const REFRESH_MS = 3000;
 
 const CARD_SURFACE: CSSProperties = {
-  borderRadius: 16,
+  borderRadius: 12,
   // The theme's popover finish (clear glossy sheen on the liquid-glass themes).
   background: "var(--lb-menu)",
   backdropFilter: "blur(30px) saturate(160%)",
