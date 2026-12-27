@@ -1959,58 +1959,6 @@ pub fn diagnostics(app: &AppHandle) -> serde_json::Value {
     })
 }
 
-/// The main dock is slid away by auto-hide (mirrors the last `emit_hidden`), for the bug report.
-static MAIN_AUTO_HIDDEN: AtomicBool = AtomicBool::new(false);
-
-/// Bug report (`diagnostics.rs`): every Taskbar Glass window as Windows sees it (rect, visibility, cloak, styles, region),
-/// the hit-test state the dock reported, the fullscreen / auto-hide state and the foreground window (class and rect,
-/// never its title).
-pub fn diagnostics(app: &AppHandle) -> serde_json::Value {
-    use serde_json::json;
-    use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
-    use windows::Win32::Graphics::Gdi::GetWindowRgnBox;
-    use windows::Win32::UI::WindowsAndMessaging::{IsWindowVisible, WS_EX_NOACTIVATE};
-    let rect_json = |r: RECT| json!([r.left, r.top, r.right - r.left, r.bottom - r.top]);
-    let hits = HIT_REGIONS.lock();
-    let mut windows = Vec::new();
-    for (label, window) in app.webview_windows() {
-        let Ok(raw) = window.hwnd() else { continue };
-        let hwnd = HWND(raw.0 as *mut core::ffi::c_void);
-        let (style, ex) = unsafe { (GetWindowLongPtrW(hwnd, GWL_STYLE) as u32, GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32) };
-        let mut cloaked = 0u32;
-        let _ = unsafe { DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut u32 as _, 4) };
-        let mut region = RECT::default();
-        // NULLREGION 1, SIMPLEREGION 2, COMPLEXREGION 3; 0 = no region (the whole window).
-        let region_kind = unsafe { GetWindowRgnBox(hwnd, &mut region) }.0;
-        let hit = hits.get(&label).map(|e| {
-            json!({ "rects": e.rects.len(), "captureAll": e.capture_all, "hold": e.hold, "interactive": e.interactive, "cssWidth": e.css_width })
-        });
-        windows.push(json!({
-            "label": label,
-            "rect": hwnd_rect(raw.0 as isize).map(rect_json),
-            "visible": unsafe { IsWindowVisible(hwnd).as_bool() },
-            "cloaked": cloaked,
-            "style": format!("0x{style:08X}"),
-            "exStyle": format!("0x{ex:08X}"),
-            "clickThrough": ex & WS_EX_TRANSPARENT.0 != 0,
-            "topmost": ex & WS_EX_TOPMOST.0 != 0,
-            "layered": ex & WS_EX_LAYERED.0 != 0,
-            "noActivate": ex & WS_EX_NOACTIVATE.0 != 0,
-            "region": if region_kind == 0 { serde_json::Value::Null } else { rect_json(region) },
-            "hitTest": hit,
-        }));
-    }
-    drop(hits);
-    let foreground = foreground_info(unsafe { GetForegroundWindow() }).map(|f| {
-        json!({ "class": f.class, "rect": rect_json(f.rect), "monitor": rect_json(f.monitor), "taskbarglass": f.own_process, "zoomed": f.zoomed, "caption": f.has_caption, "thickFrame": f.has_thick_frame })
-    });
-    json!({
-        "windows": windows,
-        "overlaysHiddenForFullscreen": overlays_hidden(),
-        "mainAutoHidden": MAIN_AUTO_HIDDEN.load(Ordering::SeqCst),
-        "foreground": foreground,
-    })
-}
 
 #[cfg(test)]
 mod tests {
