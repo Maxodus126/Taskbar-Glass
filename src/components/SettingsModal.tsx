@@ -597,6 +597,11 @@ function GeneralTab({ s }: { s: Settings }) {
             <Bug size={12} /> {t("report.open")}
           </button>
         </Row>
+        <Row label={t("report.title")} hint={t("report.rowHint")}>
+          <button className="lgs-btn lb-focus flex items-center gap-1 rounded-lg border-none px-2.5 py-1 text-[12px]" onClick={() => void broadcast("settings:navigate", "report")}>
+            <Bug size={12} /> {t("report.open")}
+          </button>
+        </Row>
       </Section>
     </Bento>
   );

@@ -382,7 +382,49 @@ fn shared_browser_args(app: &AppHandle) -> Option<String> {
     app.config().app.windows.iter().find_map(|w| w.additional_browser_args.clone())
 }
 
-fn center_and_show(app: &AppHandle, window: &WebviewWindow) {
+/// The main mouse button is held (a drag is going on), left-handed setups included.
+pub fn primary_button_down() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON};
+    unsafe {
+        let key = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON };
+        GetAsyncKeyState(i32::from(key.0)) < 0
+    }
+}
+
+/// Show the floating player without taking the focus. While the music tile is being pulled out of the bar, the window
+/// itself follows the cursor: the dock's own picture of it cannot leave the dock window, and vanished half-way up the
+/// screen. The dock keeps the pointer (a focus change here would end its drag).
+fn show_player(window: &WebviewWindow) {
+    let Ok(raw) = window.hwnd() else { return };
+    let hwnd = raw.0 as isize;
+    let under_cursor = move || unsafe {
+        let hwnd = HWND(hwnd as *mut core::ffi::c_void);
+        let (mut at, mut r) = (POINT::default(), RECT::default());
+        if GetCursorPos(&mut at).is_err() || GetWindowRect(hwnd, &mut r).is_err() {
+            return false;
+        }
+        let (x, y) = (at.x - (r.right - r.left) / 2, at.y - (r.bottom - r.top) / 2);
+        SetWindowPos(hwnd, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE).is_ok()
+    };
+    let dragging = primary_button_down();
+    if dragging {
+        under_cursor();
+    }
+    unsafe {
+        let hwnd = HWND(hwnd as *mut core::ffi::c_void);
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+    if dragging {
+        let _ = std::thread::Builder::new().name("taskbarglass-player-drag".into()).spawn(move || {
+            while primary_button_down() && under_cursor() {
+                std::thread::sleep(Duration::from_millis(8));
+            }
+        });
+    }
+}
+
+fn place_centered(app: &AppHandle, window: &WebviewWindow) {
     let preferred = app.state::<AppState>().settings.read().monitor.clone();
     if let Some(monitor) = pick_monitor(app, preferred.as_deref()) {
         if let Ok(size) = window.outer_size() {
@@ -392,6 +434,10 @@ fn center_and_show(app: &AppHandle, window: &WebviewWindow) {
             let _ = window.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32));
         }
     }
+}
+
+fn center_and_show(app: &AppHandle, window: &WebviewWindow) {
+    place_centered(app, window);
     let _ = window.show();
     let _ = window.unminimize();
     let _ = window.set_focus();
@@ -409,6 +455,10 @@ pub fn open_modal(app: &AppHandle, label: &str, tab: Option<&str>) -> Result<(),
     if let Some(window) = app.get_webview_window(label) {
         if let Some(tab) = tab {
             let _ = app.emit_to(label, "settings:navigate", tab);
+        }
+        // Every dock asks for the player when the tile is pulled out: the first one built it, it stays where it is.
+        if label == "mini-player" {
+            return Ok(());
         }
         center_and_show(app, &window);
         return Ok(());
@@ -439,6 +489,7 @@ fn build_modal(app: &AppHandle, label: &str, tab: Option<&str>, width: f64, heig
         .shadow(false)
         .resizable(false)
         .maximizable(false)
+        .focused(label != "mini-player")
         .visible(false);
     if let Some(args) = shared_browser_args(app) {
         builder = builder.additional_browser_args(&args);
@@ -448,7 +499,12 @@ fn build_modal(app: &AppHandle, label: &str, tab: Option<&str>, width: f64, heig
     if label == "settings" {
         track_panel(&window.as_ref().window());
     }
-    center_and_show(app, &window);
+    if label == "mini-player" {
+        place_centered(app, &window);
+        show_player(&window);
+    } else {
+        center_and_show(app, &window);
+    }
     Ok(())
 }
 
@@ -1848,6 +1904,59 @@ pub fn start_fullscreen_watch(app: AppHandle) {
             eprintln!("[taskbarglass] could not spawn fullscreen watcher: {err}");
             std::thread::spawn(|| {})
         });
+}
+
+/// The main dock is slid away by auto-hide (mirrors the last `emit_hidden`), for the bug report.
+static MAIN_AUTO_HIDDEN: AtomicBool = AtomicBool::new(false);
+
+/// Bug report (`diagnostics.rs`): every Taskbar Glass window as Windows sees it (rect, visibility, cloak, styles, region),
+/// the hit-test state the dock reported, the fullscreen / auto-hide state and the foreground window (class and rect,
+/// never its title).
+pub fn diagnostics(app: &AppHandle) -> serde_json::Value {
+    use serde_json::json;
+    use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+    use windows::Win32::Graphics::Gdi::GetWindowRgnBox;
+    use windows::Win32::UI::WindowsAndMessaging::{IsWindowVisible, WS_EX_NOACTIVATE};
+    let rect_json = |r: RECT| json!([r.left, r.top, r.right - r.left, r.bottom - r.top]);
+    let hits = HIT_REGIONS.lock();
+    let mut windows = Vec::new();
+    for (label, window) in app.webview_windows() {
+        let Ok(raw) = window.hwnd() else { continue };
+        let hwnd = HWND(raw.0 as *mut core::ffi::c_void);
+        let (style, ex) = unsafe { (GetWindowLongPtrW(hwnd, GWL_STYLE) as u32, GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32) };
+        let mut cloaked = 0u32;
+        let _ = unsafe { DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut u32 as _, 4) };
+        let mut region = RECT::default();
+        // NULLREGION 1, SIMPLEREGION 2, COMPLEXREGION 3; 0 = no region (the whole window).
+        let region_kind = unsafe { GetWindowRgnBox(hwnd, &mut region) }.0;
+        let hit = hits.get(&label).map(|e| {
+            json!({ "rects": e.rects.len(), "captureAll": e.capture_all, "hold": e.hold, "interactive": e.interactive, "cssWidth": e.css_width })
+        });
+        windows.push(json!({
+            "label": label,
+            "rect": hwnd_rect(raw.0 as isize).map(rect_json),
+            "visible": unsafe { IsWindowVisible(hwnd).as_bool() },
+            "cloaked": cloaked,
+            "style": format!("0x{style:08X}"),
+            "exStyle": format!("0x{ex:08X}"),
+            "clickThrough": ex & WS_EX_TRANSPARENT.0 != 0,
+            "topmost": ex & WS_EX_TOPMOST.0 != 0,
+            "layered": ex & WS_EX_LAYERED.0 != 0,
+            "noActivate": ex & WS_EX_NOACTIVATE.0 != 0,
+            "region": if region_kind == 0 { serde_json::Value::Null } else { rect_json(region) },
+            "hitTest": hit,
+        }));
+    }
+    drop(hits);
+    let foreground = foreground_info(unsafe { GetForegroundWindow() }).map(|f| {
+        json!({ "class": f.class, "rect": rect_json(f.rect), "monitor": rect_json(f.monitor), "taskbarglass": f.own_process, "zoomed": f.zoomed, "caption": f.has_caption, "thickFrame": f.has_thick_frame })
+    });
+    json!({
+        "windows": windows,
+        "overlaysHiddenForFullscreen": overlays_hidden(),
+        "mainAutoHidden": MAIN_AUTO_HIDDEN.load(Ordering::SeqCst),
+        "foreground": foreground,
+    })
 }
 
 /// The main dock is slid away by auto-hide (mirrors the last `emit_hidden`), for the bug report.

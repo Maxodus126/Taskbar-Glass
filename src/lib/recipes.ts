@@ -5,7 +5,7 @@
 import type { DockPosition, GlassTint, LayoutItem, Settings, SizePreset, Span, ThemeId } from "../types/taskbarglass";
 
 export const RECIPE_FORMAT = "taskbarglass-recipe";
-/** Files exported under the former names (WinGloss, WinGlass, Lucent) still import. */
+/** Files exported under the former names (WinGloss, WinGlass) still import. */
 const LEGACY_RECIPE_FORMATS: readonly unknown[] = ["wingloss-recipe", "winglass-recipe", "lucent-recipe"];
 export const RECIPE_VERSION = 1;
 const MAX_ITEMS = 60;

@@ -70,8 +70,7 @@ pub fn migrate_legacy_data() {
     if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
         let storage: PathBuf = ["EBWebView", "Default", "Local Storage"].iter().collect();
         // Target the WebView2 profile we actually read: Tauri resolves the webview data directory to
-        // `%LOCALAPPDATA%<identifier>` (app_local_data_dir, see manager/webview.rs) — not the legacy
-        // `com.ayoubyone.taskbarglass` folder, which Tauri never reads.
+        // `%LOCALAPPDATA%<identifier>` (app_local_data_dir, see manager/webview.rs).
         if let Err(err) = migrate_dir(&local.join(identifier).join(&storage), &local.join(IDENTIFIER).join(&storage)) {
             eprintln!("[taskbarglass] could not copy the {name} localStorage: {err}");
         }

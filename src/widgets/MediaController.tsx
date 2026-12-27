@@ -33,6 +33,11 @@ export function setMiniPlayerSpot(x: number, y: number): void {
   localStorage.setItem(POSITION_KEY, JSON.stringify({ x: Math.round(x), y: Math.round(y) }));
 }
 
+/** The music tile is being pulled out: the player opens under the cursor, not where it was last time. */
+export function forgetMiniPlayerSpot(): void {
+  localStorage.removeItem(POSITION_KEY);
+}
+
 export function isMiniPlayerDetached(): boolean {
   return localStorage.getItem(DETACHED_KEY) === "open";
 }
@@ -65,8 +70,12 @@ export function MiniPlayer() {
     void ipc.closeWindow("mini-player").catch(() => undefined);
   }
   useEffect(() => {
+    // Put back on the bar before this page was up.
+    if (!isMiniPlayerDetached()) {
+      attach();
+      return;
+    }
     const win = getCurrentWindow();
-    const saved = localStorage.getItem(POSITION_KEY);
     // Moves until the restored spot is applied are ours, not a drop by the user.
     let restoring = true;
     window.setTimeout(() => (restoring = false), 800);
@@ -82,9 +91,11 @@ export function MiniPlayer() {
       }
       // A spot on a screen that is gone (unplugged, resolution change) would open it off-screen: keep the default.
       void availableMonitors()
-        .then((screens) => {
-          const visible = screens.some((m) => x >= m.position.x && y >= m.position.y && x < m.position.x + m.size.width && y < m.position.y + m.size.height);
-          if (visible) return win.setPosition(new PhysicalPosition(x, y));
+        .then(async (screens) => {
+          const visible = screens.some((m) => x + MINI_W / 2 >= m.position.x && y >= m.position.y && x < m.position.x + m.size.width && y < m.position.y + m.size.height);
+          if (!visible) return;
+          await win.setPosition(new PhysicalPosition(x, y));
+          await settle(x, y, false);
         })
         .catch(() => undefined);
     }
@@ -116,6 +127,13 @@ export function MiniPlayer() {
       if (restoring) return;
       rest = window.setTimeout(() => void settle(payload.x, payload.y), 350);
     });
+    // Pulled out of the bar with the button still down: the backend moves the window, the dock says where it ends.
+    void ipc
+      .primaryButtonDown()
+      .catch(() => false)
+      .then((down) => !down && restore());
+    const offPlace = subscribe("miniplayer:place", restore);
+    void broadcast("miniplayer:ready", null);
     // Dropped on the bar: forget the spot (it is in the drop zone), so the next detach opens centred.
     const offAttach = subscribe("miniplayer:attach", () => {
       localStorage.removeItem(POSITION_KEY);
@@ -123,7 +141,9 @@ export function MiniPlayer() {
     });
     return () => {
       window.clearTimeout(rest);
+      window.clearTimeout(restoreTimer);
       offAttach();
+      offPlace();
       void off.then((f) => f());
     };
   }, []);
@@ -366,6 +386,8 @@ export function MediaController({ span }: WidgetProps) {
   const detachRef = useRef(detach);
   detachRef.current = detach;
   useEffect(() => (preview ? undefined : subscribe("miniplayer:detach", () => detachRef.current())), [preview]);
+  // Let go over the bar before the player's page was up: the tile comes back by itself.
+  useEffect(() => (preview ? undefined : subscribe("miniplayer:attach", () => setDetached(false))), [preview]);
 
   const run = (action: "toggle" | "next" | "previous") => {
     if (preview) return;
